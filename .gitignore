@@ -14,3 +14,7 @@ coverage.out
 .env
 .env.*
 !.env.example
+
+# Go-spezifische Dateien
+go.work
+go.work.sum
