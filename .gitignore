@@ -1,0 +1,16 @@
+# Kompilierte Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+mein-projekt
+
+# Test- und Coverage-Ausgaben
+*.test
+coverage.out
+
+# Umgebungsvariablen / Geheimnisse
+.env
+.env.*
+!.env.example
