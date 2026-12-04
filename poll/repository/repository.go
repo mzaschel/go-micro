@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"time"
+	"errors"
 
 	"github.com/mzaschel/go-micro/poll/model"
 
@@ -19,6 +20,8 @@ func NewRepository(collection *mongo.Collection) *Repository {
 	return &Repository{collection: collection,}
 }
 
+var ErrPollNotFound = errors.New("poll not found")
+
 func (r *Repository) Create(ctx context.Context, poll *model.Poll) error {
 	now := time.Now()
 	poll.CreatedAt, poll.UpdatedAt = now, now
@@ -34,7 +37,16 @@ func (r *Repository) Create(ctx context.Context, poll *model.Poll) error {
 }
 
 func (r *Repository) GetByKey(ctx context.Context, key string) (*model.Poll, error) {
-	return nil, nil
+	filter := bson.M{"$or": []bson.M{
+		{"poll_uuid": key},
+		{"vote_key": key},
+	}}
+	var poll model.Poll
+	err := r.collection.FindOne(ctx, filter).Decode(&poll)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, ErrPollNotFound
+	}
+	return &poll, nil
 }
 
 func (r *Repository) Update(ctx context.Context, pollUUID string, poll *model.Poll) error {
@@ -53,11 +65,18 @@ func (r *Repository) Update(ctx context.Context, pollUUID string, poll *model.Po
 		return err
 	}
 	if res.MatchedCount == 0 {
-		return mongo.ErrNoDocuments
+		return ErrPollNotFound
 	}
 	return nil
 }
 
 func (r *Repository) Delete(ctx context.Context, pollUUID string) error {
+	res, err := r.collection.DeleteOne(ctx, bson.M{"poll_uuid": pollUUID})
+	if err != nil {
+		return err
+	}
+	if res.DeletedCount == 0 {
+		return ErrPollNotFound
+	}
 	return nil
 }
