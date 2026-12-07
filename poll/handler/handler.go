@@ -3,19 +3,30 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/mzaschel/go-micro/poll/repository"
 	"github.com/mzaschel/go-micro/poll/model"
+	"github.com/mzaschel/go-micro/poll/client"
 )
 
 type Handler struct {
 	repository *repository.Repository
+	voteClient *client.Vote_Client
 }
 
-func NewHandler(repository *repository.Repository) *Handler {
-	return &Handler{repository: repository}
+func NewHandler(repository *repository.Repository, voteClient *client.Vote_Client) *Handler {
+	return &Handler{
+		repository: repository,
+		voteClient: voteClient,
+	}
+}
+
+type PollResponse struct {
+	Poll  *model.Poll `json:"poll"`
+	Votes []int       `json:"votes,omitempty"`
 }
 
 func (h *Handler) CreatePoll(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +65,19 @@ func (h *Handler) GetPoll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to retrieve poll", http.StatusInternalServerError)
 		return
 	}
-	response(w, http.StatusOK, poll)
+	
+	var responseData PollResponse
+	responseData.Poll = poll
+
+	if pollUUID != "" || poll.ShowResultsBeforeClosed || (poll.OpenUntil != nil && poll.OpenUntil.After(r.Context().Value("now").(time.Time))) {
+		votes, err := h.voteClient.GetVotes(r.Context(), poll.VoteKey) 
+		if err != nil {
+			http.Error(w, "Failed to retrieve votes", http.StatusInternalServerError)
+			return
+		}
+		responseData.Votes = votes
+	}
+	response(w, http.StatusOK, responseData)
 }
 
 func (h *Handler) UpdatePoll(w http.ResponseWriter, r *http.Request) {
