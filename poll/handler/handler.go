@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+	"crypto/subtle"
+	
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
@@ -15,12 +17,16 @@ import (
 type Handler struct {
 	repository *repository.Repository
 	voteClient *client.Vote_Client
+	internalSecret string
+	internalSecretHeader string
 }
 
-func NewHandler(repository *repository.Repository, voteClient *client.Vote_Client) *Handler {
+func NewHandler(repository *repository.Repository, voteClient *client.Vote_Client, internalSecret string, internalSecretHeader string) *Handler {
 	return &Handler{
 		repository: repository,
 		voteClient: voteClient,
+		internalSecret: internalSecret,
+		internalSecretHeader: internalSecretHeader,
 	}
 }
 
@@ -124,7 +130,24 @@ func (h *Handler) DeletePoll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) InternalGetPoll(w http.ResponseWriter, r *http.Request) {
-	// Implementation for internal retrieval of a poll
+	voteKey := r.PathValue("vote_key")
+	if voteKey == "" {
+		http.Error(w, "Missing vote key", http.StatusBadRequest)
+		return
+	}
+
+	headerSecret := r.Header.Get(h.internalSecretHeader)
+	if headerSecret == "" || subtle.ConstantTimeCompare([]byte(headerSecret), []byte(h.internalSecret)) == 0 {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	poll, err := h.repository.GetByKey(r.Context(), voteKey)
+	if err != nil {
+		http.Error(w, "Failed to retrieve poll", http.StatusInternalServerError)
+		return
+	}
+	response(w, http.StatusOK, poll)
 }
 
 func response(w http.ResponseWriter, status int, data any) {
