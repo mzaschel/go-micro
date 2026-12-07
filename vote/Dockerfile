@@ -1,0 +1,35 @@
+# --- Stufe 1: Build-Umgebung ---
+FROM golang:1.23-alpine AS builder
+
+# Arbeitsverzeichnis im Container setzen
+WORKDIR /app
+
+# Zuerst nur go.mod und go.sum kopieren (nutzt den Docker-Build-Cache)
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Restlichen Quellcode kopieren
+COPY . .
+
+# Statische Binary kompilieren (CGO_ENABLED=0 verhindert Abhängigkeiten zu C-Bibliotheken)
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /app/server .
+
+# --- Stufe 2: Minimale Laufzeit-Umgebung ---
+FROM alpine:3.20
+
+# Nicht-Root-Benutzer aus Sicherheitsgründen anlegen
+RUN adduser -D -g '' appuser
+USER appuser
+
+WORKDIR /app
+
+# Nur die fertige Binary aus Stufe 1 herüberkopieren
+COPY --from=builder /app/server .
+
+ENV PORT=5080
+
+# Dokumentieren, auf welchem Port die App läuft
+EXPOSE $PORT
+
+# Binary beim Container-Start ausführen
+CMD ["./server"]
