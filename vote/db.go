@@ -5,129 +5,120 @@ import (
 	"errors"
 	"fmt"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// Standardisierte Fehler, damit die Business-Logik nicht vom Mongo-Treiber abhängt
 var (
-	ErrNotFound  = errors.New("entry not found")
-	ErrInvalidID = errors.New("id invalid")
+	ErrNotFound  = errors.New("vote not found")
+	ErrInvalidID = errors.New("invalid id")
 )
 
-// Repository ist ein generischer Wrapper für eine beliebige MongoDB-Collection
-type Repository[T any] struct {
+type VoteRepository struct {
 	collection *mongo.Collection
 }
 
-// NewRepository erstellt ein neues generisches Repository für eine Collection
-func NewRepository[T any](db *mongo.Database, collectionName string) *Repository[T] {
-	return &Repository[T]{
+func NewVoteRepository(db *mongo.Database, collectionName string) *VoteRepository {
+	return &VoteRepository{
 		collection: db.Collection(collectionName),
 	}
 }
 
-// Create fügt ein neues Dokument ein und gibt die generierte Hex-ID zurück
-func (r *Repository[T]) Create(ctx context.Context, item T) (T, error) {
-	var zero T
-	res, err := r.collection.InsertOne(ctx, item)
-	if err != nil {
-		return zero, fmt.Errorf("fehler beim einfügen: %w", err)
+// EnsureIndexes creates indexes for fast lookups by vote_uuid (unique) and vote_key.
+func (r *VoteRepository) EnsureIndexes(ctx context.Context) error {
+	indexes := []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "vote_uuid", Value: 1}},
+			Options: options.Index().SetUnique(true),
+		},
+		{
+			Keys: bson.D{{Key: "vote_key", Value: 1}},
+		},
 	}
-	var created T
-	err = r.collection.FindOne(ctx, bson.M{"_id": res.InsertedID}).Decode(&created)
-	if err != nil {
-		return zero, fmt.Errorf("error creating the dataset: %w", err)
+
+	if _, err := r.collection.Indexes().CreateMany(ctx, indexes); err != nil {
+		return fmt.Errorf("creating vote indexes: %w", err)
 	}
-	return created, nil
+	return nil
 }
 
-// FindByID sucht ein einzelnes Dokument anhand seiner Hex-ID
-func (r *Repository[T]) FindByID(ctx context.Context, id string) (*T, error) {
-	objID, err := primitive.ObjectIDFromHex(id)
+func (r *VoteRepository) Create(ctx context.Context, vote VoteModel) (VoteModel, error) {
+	res, err := r.collection.InsertOne(ctx, vote)
 	if err != nil {
+		return VoteModel{}, fmt.Errorf("inserting vote: %w", err)
+	}
+
+	if oid, ok := res.InsertedID.(bson.ObjectID); ok {
+		vote.ID = oid
+	}
+	return vote, nil
+}
+
+func (r *VoteRepository) FindByUUID(ctx context.Context, voteUUID string) (VoteModel, error) {
+	if voteUUID == "" {
+		return VoteModel{}, ErrInvalidID
+	}
+
+	var vote VoteModel
+	err := r.collection.FindOne(ctx, bson.M{"vote_uuid": voteUUID}).Decode(&vote)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return VoteModel{}, ErrNotFound
+	}
+	if err != nil {
+		return VoteModel{}, fmt.Errorf("finding vote by uuid: %w", err)
+	}
+	return vote, nil
+}
+
+func (r *VoteRepository) FindByVoteKey(ctx context.Context, voteKey string) ([]VoteModel, error) {
+	if voteKey == "" {
 		return nil, ErrInvalidID
 	}
 
-	var result T
-	err = r.collection.FindOne(ctx, bson.M{"_id": objID}).Decode(&result)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil, ErrNotFound
-	}
+	cursor, err := r.collection.Find(ctx, bson.M{"vote_key": voteKey})
 	if err != nil {
-		return nil, fmt.Errorf("fehler beim lesen: %w", err)
-	}
-
-	return &result, nil
-}
-
-// FindAll gibt alle Dokumente zurück, die auf den Filter passen (bson.M{} für alle)
-func (r *Repository[T]) FindAll(ctx context.Context, filter bson.M, opts ...*options.FindOptions) ([]T, error) {
-	if filter == nil {
-		filter = bson.M{}
-	}
-
-	cursor, err := r.collection.Find(ctx, filter, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("fehler bei der suche: %w", err)
+		return nil, fmt.Errorf("finding votes by vote_key: %w", err)
 	}
 	defer cursor.Close(ctx)
 
-	var results []T
-	if err := cursor.All(ctx, &results); err != nil {
-		return nil, fmt.Errorf("fehler beim dekodieren: %w", err)
+	votes := []VoteModel{}
+	if err := cursor.All(ctx, &votes); err != nil {
+		return nil, fmt.Errorf("decoding votes: %w", err)
 	}
-
-	// Leeres Slice statt nil zurückgeben (sauberer für JSON-APIs)
-	if results == nil {
-		results = []T{}
-	}
-
-	return results, nil
+	return votes, nil
 }
 
-// Update aktualisiert Felder eines Dokuments anhand seiner Hex-ID
-func (r *Repository[T]) Update(ctx context.Context, id string, updateData any) error {
-	objID, err := primitive.ObjectIDFromHex(id)
-	if err != nil {
+func (r *VoteRepository) UpdateOptionsByUUID(ctx context.Context, voteUUID string, optionIDs []int) error {
+	if voteUUID == "" {
 		return ErrInvalidID
 	}
 
 	res, err := r.collection.UpdateOne(
 		ctx,
-		bson.M{"_id": objID},
-		bson.M{"$set": updateData},
+		bson.M{"vote_uuid": voteUUID},
+		bson.M{"$set": bson.M{"option_ids": optionIDs}},
 	)
 	if err != nil {
-		return fmt.Errorf("fehler beim aktualisieren: %w", err)
+		return fmt.Errorf("updating vote options: %w", err)
 	}
 	if res.MatchedCount == 0 {
 		return ErrNotFound
 	}
-
 	return nil
 }
 
-// Delete löscht ein Dokument anhand seiner Hex-ID
-func (r *Repository[T]) Delete(ctx context.Context, voteUuid string) error {
-	if voteUuid == "" {
+func (r *VoteRepository) DeleteByUUID(ctx context.Context, voteUUID string) error {
+	if voteUUID == "" {
 		return ErrInvalidID
 	}
 
-	res, err := r.collection.DeleteOne(ctx, bson.M{"vote_uuid": voteUuid})
+	res, err := r.collection.DeleteOne(ctx, bson.M{"vote_uuid": voteUUID})
 	if err != nil {
-		return fmt.Errorf("fehler beim löschen: %w", err)
+		return fmt.Errorf("deleting vote: %w", err)
 	}
 	if res.DeletedCount == 0 {
 		return ErrNotFound
 	}
-
 	return nil
-}
-
-// Collection gibt bei Bedarf die rohe MongoDB-Collection für komplexe Aggregationen zurück
-func (r *Repository[T]) Collection() *mongo.Collection {
-	return r.collection
 }
