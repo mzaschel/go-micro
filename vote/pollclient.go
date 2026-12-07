@@ -1,42 +1,65 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"time"
 )
 
 type PollClient struct {
+	httpClient           *http.Client
 	internalSecret       string
 	internalSecretHeader string
-	internalUrl          string
+	internalURL          string
 }
 
-func (pc PollClient) getPollInternal(voteKey string) (PollModel, error) {
-	var retpm PollModel
-	if pc.internalUrl == "" {
-		return retpm, fmt.Errorf("Missing environment attributes")
+func NewPollClient(internalURL, internalSecretHeader, internalSecret string) *PollClient {
+	return &PollClient{
+		httpClient: &http.Client{
+			Timeout: 10 * time.Second,
+		},
+		internalURL:          internalURL,
+		internalSecretHeader: internalSecretHeader,
+		internalSecret:       internalSecret,
 	}
-	url := pc.internalUrl + voteKey
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+}
+
+func (pc *PollClient) GetPollInternal(ctx context.Context, voteKey string) (PollModel, error) {
+	if pc.internalURL == "" {
+		return PollModel{}, fmt.Errorf("%w: poll service internal URL is not configured", ErrUpstream)
+	}
+
+	endpoint, err := url.JoinPath(pc.internalURL, voteKey)
 	if err != nil {
-		return retpm, fmt.Errorf("Creating http request failed")
+		return PollModel{}, fmt.Errorf("%w: building poll URL: %v", ErrUpstream, err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return PollModel{}, fmt.Errorf("%w: creating request: %v", ErrUpstream, err)
 	}
 	req.Header.Set(pc.internalSecretHeader, pc.internalSecret)
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
-	res, e := http.DefaultClient.Do(req)
-	if e != nil {
-		return retpm, fmt.Errorf("http call failed")
+	res, err := pc.httpClient.Do(req)
+	if err != nil {
+		return PollModel{}, fmt.Errorf("%w: calling poll service: %v", ErrUpstream, err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 400 {
-		return retpm, fmt.Errorf("unexpected http response status code: %d", res.StatusCode)
+
+	if res.StatusCode == http.StatusNotFound {
+		return PollModel{}, ErrPollNotFound
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return PollModel{}, fmt.Errorf("%w: unexpected status code %d", ErrUpstream, res.StatusCode)
 	}
 
-	if err = json.NewDecoder(res.Body).Decode(&retpm); err != nil {
-		return retpm, fmt.Errorf("Error decoding response json")
+	var poll PollModel
+	if err := json.NewDecoder(res.Body).Decode(&poll); err != nil {
+		return PollModel{}, fmt.Errorf("%w: decoding poll response: %v", ErrUpstream, err)
 	}
-	return retpm, nil
+	return poll, nil
 }

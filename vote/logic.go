@@ -2,155 +2,181 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
+var (
+	ErrInvalidInput   = errors.New("invalid input")
+	ErrInvalidOptions = errors.New("invalid option ids")
+	ErrPollNotFound   = errors.New("poll not found")
+	ErrPollClosed     = errors.New("poll is closed")
+	ErrUpstream       = errors.New("poll service unavailable")
+)
+
+type VoteStore interface {
+	Create(ctx context.Context, vote VoteModel) (VoteModel, error)
+	FindByUUID(ctx context.Context, voteUUID string) (VoteModel, error)
+	FindByVoteKey(ctx context.Context, voteKey string) ([]VoteModel, error)
+	UpdateOptionsByUUID(ctx context.Context, voteUUID string, optionIDs []int) error
+	DeleteByUUID(ctx context.Context, voteUUID string) error
+}
+
+type PollFetcher interface {
+	GetPollInternal(ctx context.Context, voteKey string) (PollModel, error)
+}
+
 type Logic struct {
-	repo       Repository[VoteModel]
-	pollClient PollClient
+	repo       VoteStore
+	pollClient PollFetcher
 }
 
-func (l Logic) newVote(model VoteModel) (VoteModel, error) {
-	var null VoteModel
-	if model.VoteKey == "" || !l.isVoteAllowed(model) {
-		return null, fmt.Errorf("Vote is not allowed")
-	}
-	newUuid := uuid.NewString()
-	model.VoteUuid = &newUuid
-	model.Id = nil
-	if ret, err := l.repo.Create(context.Background(), model); err != nil {
-		return null, fmt.Errorf("Error inserting to database")
-	} else {
-		return ret, nil
+func NewLogic(repo VoteStore, pollClient PollFetcher) *Logic {
+	return &Logic{
+		repo:       repo,
+		pollClient: pollClient,
 	}
 }
 
-func (l Logic) changeVote(model VoteModel, voteUuid string) (VoteModel, error) {
-	var null VoteModel
-	if voteUuid == "" || !l.isVoteAllowed(model) {
-		return null, fmt.Errorf("Vote is not allowed")
+func (l *Logic) NewVote(ctx context.Context, req CreateVoteRequest) (VoteModel, error) {
+	if req.VoteKey == "" {
+		return VoteModel{}, fmt.Errorf("%w: vote_key is required", ErrInvalidInput)
 	}
-	dbVm, err := l.getVoteModelFromUuid(voteUuid)
+
+	poll, err := l.pollClient.GetPollInternal(ctx, req.VoteKey)
 	if err != nil {
-		return null, fmt.Errorf("Error fetching existing data")
+		return VoteModel{}, err
+	}
+	if !isPollOpen(poll) {
+		return VoteModel{}, ErrPollClosed
+	}
+	if err := validateOptionIDs(poll, req.OptionIDs); err != nil {
+		return VoteModel{}, err
 	}
 
-	model.Id = dbVm.Id
-	model.VoteKey = dbVm.VoteKey
-	model.VoteUuid = &voteUuid
+	vote := VoteModel{
+		VoteUUID:  uuid.NewString(),
+		VoteKey:   req.VoteKey,
+		OptionIDs: req.OptionIDs,
+	}
 
-	err = l.repo.Update(context.Background(), model.Id.Hex(), model)
+	created, err := l.repo.Create(ctx, vote)
 	if err != nil {
-		return null, fmt.Errorf("updating database failed")
+		return VoteModel{}, fmt.Errorf("creating vote: %w", err)
 	}
-
-	return model, nil
+	return created, nil
 }
 
-func (l Logic) showVote(voteUuid string) (VoteModel, error) {
-	var null VoteModel
-	if voteUuid == "" {
-		return null, fmt.Errorf("No uuid given")
+func (l *Logic) ChangeVote(ctx context.Context, voteUUID string, req UpdateVoteRequest) (VoteModel, error) {
+	if voteUUID == "" {
+		return VoteModel{}, fmt.Errorf("%w: vote_uuid is required", ErrInvalidInput)
 	}
-	ret, err := l.getVoteModelFromUuid(voteUuid)
+
+	existing, err := l.repo.FindByUUID(ctx, voteUUID)
 	if err != nil {
-		return null, fmt.Errorf("No vote found")
+		return VoteModel{}, err
 	}
-	return ret, nil
+
+	poll, err := l.pollClient.GetPollInternal(ctx, existing.VoteKey)
+	if err != nil {
+		return VoteModel{}, err
+	}
+	if !isPollOpen(poll) {
+		return VoteModel{}, ErrPollClosed
+	}
+	if err := validateOptionIDs(poll, req.OptionIDs); err != nil {
+		return VoteModel{}, err
+	}
+
+	if err := l.repo.UpdateOptionsByUUID(ctx, voteUUID, req.OptionIDs); err != nil {
+		return VoteModel{}, fmt.Errorf("updating vote: %w", err)
+	}
+
+	existing.OptionIDs = req.OptionIDs
+	return existing, nil
 }
 
-func (l Logic) removeVote(voteUuid string) error {
-	if voteUuid == "" || !l.isVoteDeletionAllowed(voteUuid) {
-		return fmt.Errorf("Poll may be closed, deletion unsuccessful")
+func (l *Logic) ShowVote(ctx context.Context, voteUUID string) (VoteModel, error) {
+	if voteUUID == "" {
+		return VoteModel{}, fmt.Errorf("%w: vote_uuid is required", ErrInvalidInput)
 	}
-	if err := l.repo.Delete(context.Background(), voteUuid); err != nil {
-		return fmt.Errorf("Deletion failed")
+	return l.repo.FindByUUID(ctx, voteUUID)
+}
+
+func (l *Logic) RemoveVote(ctx context.Context, voteUUID string) error {
+	if voteUUID == "" {
+		return fmt.Errorf("%w: vote_uuid is required", ErrInvalidInput)
+	}
+
+	existing, err := l.repo.FindByUUID(ctx, voteUUID)
+	if err != nil {
+		return err
+	}
+
+	poll, err := l.pollClient.GetPollInternal(ctx, existing.VoteKey)
+	if err != nil {
+		return err
+	}
+	if !isPollOpen(poll) {
+		return ErrPollClosed
+	}
+
+	return l.repo.DeleteByUUID(ctx, voteUUID)
+}
+
+func (l *Logic) GetAllVoteOptions(ctx context.Context, voteKey string) ([][]int, error) {
+	if voteKey == "" {
+		return nil, fmt.Errorf("%w: vote_key is required", ErrInvalidInput)
+	}
+
+	votes, err := l.repo.FindByVoteKey(ctx, voteKey)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([][]int, 0, len(votes))
+	for _, v := range votes {
+		if v.OptionIDs == nil {
+			result = append(result, []int{})
+		} else {
+			result = append(result, v.OptionIDs)
+		}
+	}
+	return result, nil
+}
+
+func isPollOpen(poll PollModel) bool {
+	if poll.OpenUntil != nil && poll.OpenUntil.Before(time.Now()) {
+		return false
+	}
+	return true
+}
+
+func validateOptionIDs(poll PollModel, optionIDs []int) error {
+	if len(optionIDs) == 0 {
+		return fmt.Errorf("%w: at least one option must be selected", ErrInvalidOptions)
+	}
+	if len(optionIDs) > 1 && !poll.AllowMultiple {
+		return fmt.Errorf("%w: multiple options are not allowed for this poll", ErrInvalidOptions)
+	}
+
+	valid := make(map[int]struct{}, len(poll.Options))
+	for _, opt := range poll.Options {
+		valid[opt.ID] = struct{}{}
+	}
+
+	seen := make(map[int]struct{}, len(optionIDs))
+	for _, id := range optionIDs {
+		if _, ok := valid[id]; !ok {
+			return fmt.Errorf("%w: option %d does not exist", ErrInvalidOptions, id)
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("%w: duplicate option %d", ErrInvalidOptions, id)
+		}
+		seen[id] = struct{}{}
 	}
 	return nil
-}
-
-func (l Logic) getAllVotes(voteKey string) ([]VoteModel, error) {
-	var null []VoteModel
-	if voteKey == "" {
-		return null, fmt.Errorf("No voteKey submitted")
-	}
-	ret, err := l.repo.FindAll(context.Background(), bson.M{"vote_key": voteKey})
-	if err != nil || len(ret) < 1 {
-		return null, fmt.Errorf("No datasets found")
-	}
-	return ret, nil
-}
-
-func (l Logic) isVoteAllowed(model VoteModel) bool {
-	var voteKey string
-	if model.VoteKey == "" && model.VoteUuid != nil && *model.VoteUuid != "" {
-		voteModel, err := l.getVoteModelFromUuid(*model.VoteUuid)
-		if err != nil {
-			return false
-		}
-		voteKey = voteModel.VoteKey
-	} else if model.VoteKey != "" {
-		voteKey = model.VoteKey
-	} else {
-		return false
-	}
-
-	pm := l.getPollModel(voteKey)
-	if pm == nil || !l.isPollOpen(*pm) {
-		return false
-	}
-
-	if len(model.OptionIds) < 1 {
-		return false
-	} else if len(model.OptionIds) > 1 && !pm.AllowMultiple {
-		return false
-	}
-	return true
-}
-
-func (l Logic) isVoteDeletionAllowed(voteUuid string) bool {
-	if voteUuid == "" {
-		return false
-	}
-	voteModel, err := l.getVoteModelFromUuid(voteUuid)
-	if err != nil {
-		return false
-	}
-	pollModel := l.getPollModel(voteModel.VoteKey)
-	if pollModel == nil || !l.isPollOpen(*pollModel) {
-		return false
-	}
-	return true
-}
-
-func (l Logic) isPollOpen(pollModel PollModel) bool {
-	if pollModel.OpenUntil != nil && pollModel.OpenUntil.Before(time.Now()) {
-		return false
-	}
-	return true
-}
-
-func (l Logic) getPollModel(voteKey string) *PollModel {
-	if pm, err := l.pollClient.getPollInternal(voteKey); err != nil {
-		return nil
-	} else {
-		return &pm
-	}
-}
-
-func (l Logic) getVoteModelFromUuid(voteUuid string) (VoteModel, error) {
-	var null [1]VoteModel
-	if voteUuid == "" {
-		return null[0], fmt.Errorf("No uuid given")
-	}
-
-	ret, err := l.repo.FindAll(context.Background(), bson.M{"vote_uuid": voteUuid})
-	if err != nil || len(null) < 1 {
-		return null[0], fmt.Errorf("Error reading from database")
-	}
-	return ret[0], nil
 }
