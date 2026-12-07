@@ -1,5 +1,6 @@
 # --- Stufe 1: Build-Umgebung ---
-FROM golang:1.23-alpine AS builder
+# Go-Version muss zur go-Direktive in go.mod passen (go 1.27.4)
+FROM golang:1.27-alpine AS builder
 
 # Arbeitsverzeichnis im Container setzen
 WORKDIR /app
