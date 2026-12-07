@@ -13,6 +13,12 @@ type Vote_Client struct {
 	httpClient *http.Client
 }
 
+func NewVoteClient(baseURL string) *Vote_Client {
+	return &Vote_Client{
+		baseURL: baseURL,
+		httpClient: &http.Client{},
+	}
+}
 
 func (c *Vote_Client) GetVotes(ctx context.Context, voteKey string) ([][]int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"internal/votes/"+url.PathEscape(voteKey), nil)
