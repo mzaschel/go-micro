@@ -26,7 +26,7 @@ func NewHandler(repository *repository.Repository, voteClient *client.Vote_Clien
 
 type PollResponse struct {
 	Poll  *model.Poll `json:"poll"`
-	Votes []int       `json:"votes,omitempty"`
+	Votes [][]int       `json:"votes,omitempty"`
 }
 
 func (h *Handler) CreatePoll(w http.ResponseWriter, r *http.Request) {
