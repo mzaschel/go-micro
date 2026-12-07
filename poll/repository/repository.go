@@ -46,6 +46,9 @@ func (r *Repository) GetByKey(ctx context.Context, key string) (*model.Poll, err
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return nil, ErrPollNotFound
 	}
+	if err != nil {
+		return nil, err
+	}
 	return &poll, nil
 }
 

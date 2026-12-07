@@ -37,11 +37,12 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /polls", handler.CreatePoll)
-	mux.HandleFunc("GET /polls/{vote_key}", handler.GetPoll)
-	mux.HandleFunc("GET /polls/{poll_uuid}", handler.GetPoll)
+	// {key} is either the poll_uuid (admin access) or the vote_key (public access).
+	mux.HandleFunc("GET /polls/{key}", handler.GetPoll)
 	mux.HandleFunc("PUT /polls/{poll_uuid}", handler.UpdatePoll)
 	mux.HandleFunc("DELETE /polls/{poll_uuid}", handler.DeletePoll)
 	mux.HandleFunc("GET /internal/polls/{vote_key}", handler.InternalGetPoll)
 
-	http.ListenAndServe(":" + port, mux)
+	log.Printf("Poll service listening on :%s", port)
+	log.Fatal(http.ListenAndServe(":"+port, mux))
 }
