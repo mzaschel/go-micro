@@ -14,6 +14,14 @@ import (
 
 func main() {
 	uri := os.Getenv("MONGO_URI")
+	internalSecret := os.Getenv("INTERNAL_SECRET")
+	internalSecretHeader := os.Getenv("INTERNAL_SECRET_HEADER")
+	internalURL := os.Getenv("INTERNAL_URL")
+	port := os.Getenv("PORT")
+
+	if uri == "" || internalSecret == "" || internalSecretHeader == "" || internalURL == "" || port == "" {
+		log.Fatal("required environment variables missing (MONGO_URI, INTERNAL_SECRET, INTERNAL_SECRET_HEADER, INTERNAL_URL, PORT)")
+	}
 
 	mongoClient, err := db.Connect(uri)
 	if err != nil {
@@ -24,16 +32,17 @@ func main() {
 
 	collection := mongoClient.Database("PollDB").Collection("polls")
 	repo := repository.NewRepository(collection)
-	voteClient := client.NewVoteClient(os.Getenv("VOTE_SERVICE_URL"))
-	handler := handler.NewHandler(repo, voteClient)
+	voteClient := client.NewVoteClient(internalURL, internalSecret, internalSecretHeader)
+	handler := handler.NewHandler(repo, voteClient, internalSecret, internalSecretHeader)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /polls", handler.CreatePoll)
-	mux.HandleFunc("GET /polls/{vote_key}", handler.GetPoll)
-	mux.HandleFunc("GET /polls/{poll_uuid}", handler.GetPoll)
+	// {key} is either the poll_uuid (admin access) or the vote_key (public access).
+	mux.HandleFunc("GET /polls/{key}", handler.GetPoll)
 	mux.HandleFunc("PUT /polls/{poll_uuid}", handler.UpdatePoll)
 	mux.HandleFunc("DELETE /polls/{poll_uuid}", handler.DeletePoll)
-	mux.HandleFunc("GET /internal/polls", handler.InternalGetPoll)
+	mux.HandleFunc("GET /internal/polls/{vote_key}", handler.InternalGetPoll)
 
-	http.ListenAndServe(os.Getenv("PORT"), mux)
+	log.Printf("Poll service listening on :%s", port)
+	log.Fatal(http.ListenAndServe(":"+port, mux))
 }

@@ -2,8 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
+	"crypto/subtle"
+	
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
@@ -15,12 +18,16 @@ import (
 type Handler struct {
 	repository *repository.Repository
 	voteClient *client.Vote_Client
+	internalSecret string
+	internalSecretHeader string
 }
 
-func NewHandler(repository *repository.Repository, voteClient *client.Vote_Client) *Handler {
+func NewHandler(repository *repository.Repository, voteClient *client.Vote_Client, internalSecret string, internalSecretHeader string) *Handler {
 	return &Handler{
 		repository: repository,
 		voteClient: voteClient,
+		internalSecret: internalSecret,
+		internalSecretHeader: internalSecretHeader,
 	}
 }
 
@@ -44,39 +51,43 @@ func (h *Handler) CreatePoll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) GetPoll(w http.ResponseWriter, r *http.Request) {
-	pollUUID := r.PathValue("poll_uuid")
-	voteKey := r.PathValue("vote_key")
-	if pollUUID == "" && voteKey == "" {
+	key := r.PathValue("key")
+	if key == "" {
 		http.Error(w, "Missing poll UUID or vote key", http.StatusBadRequest)
 		return
 	}
 
-	var poll *model.Poll
-	var err error
-	if pollUUID != "" {
-		poll, err = h.repository.GetByKey(r.Context(), pollUUID)
-	} else {
-		poll, err = h.repository.GetByKey(r.Context(), voteKey)
-		poll.ID = bson.NilObjectID // Clear the ID for vote key access
-		poll.PollUUID = "" // Clear the PollUUID for vote key access
-		poll.VoteKey = "" // Clear the VoteKey for vote key access
+	poll, err := h.repository.GetByKey(r.Context(), key)
+	if errors.Is(err, repository.ErrPollNotFound) {
+		http.Error(w, "Poll not found", http.StatusNotFound)
+		return
 	}
 	if err != nil {
 		http.Error(w, "Failed to retrieve poll", http.StatusInternalServerError)
 		return
 	}
-	
-	var responseData PollResponse
-	responseData.Poll = poll
 
-	if pollUUID != "" || poll.ShowResultsBeforeClosed || (poll.OpenUntil != nil && poll.OpenUntil.After(r.Context().Value("now").(time.Time))) {
-		votes, err := h.voteClient.GetVotes(r.Context(), poll.VoteKey) 
+	// The poll_uuid grants admin access, the vote_key only public access.
+	isOwner := key == poll.PollUUID
+	closed := poll.OpenUntil != nil && poll.OpenUntil.Before(time.Now())
+
+	var responseData PollResponse
+	if isOwner || poll.ShowResultsBeforeClosed || closed {
+		votes, err := h.voteClient.GetVotes(r.Context(), poll.VoteKey)
 		if err != nil {
 			http.Error(w, "Failed to retrieve votes", http.StatusInternalServerError)
 			return
 		}
 		responseData.Votes = votes
 	}
+
+	if !isOwner {
+		// Hide identifiers from vote key access.
+		poll.ID = bson.NilObjectID
+		poll.PollUUID = ""
+		poll.VoteKey = ""
+	}
+	responseData.Poll = poll
 	response(w, http.StatusOK, responseData)
 }
 
@@ -120,11 +131,29 @@ func (h *Handler) DeletePoll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to delete poll", http.StatusInternalServerError)
 		return
 	}
-	response(w, http.StatusOK, nil)
+	resp := "Poll deleted successfully"
+	response(w, http.StatusOK, resp)
 }
 
 func (h *Handler) InternalGetPoll(w http.ResponseWriter, r *http.Request) {
-	// Implementation for internal retrieval of a poll
+	voteKey := r.PathValue("vote_key")
+	if voteKey == "" {
+		http.Error(w, "Missing vote key", http.StatusBadRequest)
+		return
+	}
+
+	headerSecret := r.Header.Get(h.internalSecretHeader)
+	if headerSecret == "" || subtle.ConstantTimeCompare([]byte(headerSecret), []byte(h.internalSecret)) == 0 {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	poll, err := h.repository.GetByKey(r.Context(), voteKey)
+	if err != nil {
+		http.Error(w, "Failed to retrieve poll", http.StatusInternalServerError)
+		return
+	}
+	response(w, http.StatusOK, poll)
 }
 
 func response(w http.ResponseWriter, status int, data any) {
