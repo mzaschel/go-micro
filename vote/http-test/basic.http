@@ -1,0 +1,13 @@
+@baseUrl = http://localhost:5080
+
+### Alle votes abrufen
+GET {{baseUrl}}/votes/test
+
+### Neuen Nutzer anlegen
+POST {{baseUrl}}/votes
+Content-Type: application/json
+
+{
+  "vote_key": "kfja-lkfa-klfa-lfja",
+  "option_ids": [1, 2, 3]
+}
