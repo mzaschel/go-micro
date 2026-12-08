@@ -1,163 +1,198 @@
 package handler
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"time"
-	"crypto/subtle"
-	
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
-	"github.com/mzaschel/go-micro/poll/repository"
 	"github.com/mzaschel/go-micro/poll/model"
-	"github.com/mzaschel/go-micro/poll/client"
+	"github.com/mzaschel/go-micro/poll/repository"
 )
 
-type Handler struct {
-	repository *repository.Repository
-	voteClient *client.Vote_Client
-	internalSecret string
-	internalSecretHeader string
+// maxBodyBytes limits the size of request bodies.
+const maxBodyBytes = 1 << 20 // 1 MiB
+
+// PollStore is the persistence the handler needs.
+type PollStore interface {
+	Create(ctx context.Context, poll *model.Poll) error
+	GetByKey(ctx context.Context, key string) (*model.Poll, error)
+	GetByVoteKey(ctx context.Context, voteKey string) (*model.Poll, error)
+	Update(ctx context.Context, pollUUID string, poll *model.Poll) (*model.Poll, error)
+	Delete(ctx context.Context, pollUUID string) error
 }
 
-func NewHandler(repository *repository.Repository, voteClient *client.Vote_Client, internalSecret string, internalSecretHeader string) *Handler {
+// VoteFetcher loads the ballots of a poll from the vote service.
+type VoteFetcher interface {
+	GetVotes(ctx context.Context, voteKey string) ([][]int, error)
+}
+
+type Handler struct {
+	store                PollStore
+	votes                VoteFetcher
+	internalSecret       string
+	internalSecretHeader string
+	now                  func() time.Time
+}
+
+func NewHandler(store PollStore, votes VoteFetcher, internalSecret, internalSecretHeader string) *Handler {
 	return &Handler{
-		repository: repository,
-		voteClient: voteClient,
-		internalSecret: internalSecret,
+		store:                store,
+		votes:                votes,
+		internalSecret:       internalSecret,
 		internalSecretHeader: internalSecretHeader,
+		now:                  time.Now,
 	}
 }
 
-type PollResponse struct {
-	Poll  *model.Poll `json:"poll"`
-	Votes [][]int       `json:"votes,omitempty"`
+// Routes returns the HTTP routes of the poll service.
+func (h *Handler) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /polls", h.CreatePoll)
+	// {key} is either the poll_uuid (owner access) or the vote_key (public access).
+	mux.HandleFunc("GET /polls/{key}", h.GetPoll)
+	mux.HandleFunc("PUT /polls/{poll_uuid}", h.UpdatePoll)
+	mux.HandleFunc("DELETE /polls/{poll_uuid}", h.DeletePoll)
+	mux.HandleFunc("GET /internal/polls/{vote_key}", h.requireInternal(h.InternalGetPoll))
+	return mux
+}
+
+// pollResponse is the poll with the optional results attached on the same level.
+type pollResponse struct {
+	*model.Poll
+	// Votes uses omitzero so that an empty, non-nil slice (no votes yet) is still rendered.
+	Votes   [][]int        `json:"votes,omitzero"`
+	Results *model.Results `json:"results,omitempty"`
 }
 
 func (h *Handler) CreatePoll(w http.ResponseWriter, r *http.Request) {
-	var poll model.Poll
-	if err := json.NewDecoder(r.Body).Decode(&poll); err != nil {
-		http.Error(w, "Invalid request payload", http.StatusBadRequest)
+	poll, ok := decodePoll(w, r)
+	if !ok {
 		return
 	}
-
-	if err := h.repository.Create(r.Context(), &poll); err != nil {
-		http.Error(w, "Failed to create poll", http.StatusInternalServerError)
+	if err := h.store.Create(r.Context(), poll); err != nil {
+		writeError(w, err)
 		return
 	}
-	response(w, http.StatusCreated, poll)
+	writeJSON(w, http.StatusCreated, poll)
 }
 
 func (h *Handler) GetPoll(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
-	if key == "" {
-		http.Error(w, "Missing poll UUID or vote key", http.StatusBadRequest)
-		return
-	}
 
-	poll, err := h.repository.GetByKey(r.Context(), key)
-	if errors.Is(err, repository.ErrPollNotFound) {
-		http.Error(w, "Poll not found", http.StatusNotFound)
-		return
-	}
+	poll, err := h.store.GetByKey(r.Context(), key)
 	if err != nil {
-		http.Error(w, "Failed to retrieve poll", http.StatusInternalServerError)
+		writeError(w, err)
 		return
 	}
 
-	// The poll_uuid grants admin access, the vote_key only public access.
+	// The poll_uuid grants owner access, the vote_key only public access.
 	isOwner := key == poll.PollUUID
-	closed := poll.OpenUntil != nil && poll.OpenUntil.Before(time.Now())
+	resp := pollResponse{Poll: poll}
 
-	var responseData PollResponse
-	if isOwner || poll.ShowResultsBeforeClosed || closed {
-		votes, err := h.voteClient.GetVotes(r.Context(), poll.VoteKey)
+	if isOwner || poll.ShowResultsBeforeClosed || poll.IsClosed(h.now()) {
+		votes, err := h.votes.GetVotes(r.Context(), poll.VoteKey)
 		if err != nil {
-			http.Error(w, "Failed to retrieve votes", http.StatusInternalServerError)
+			log.Printf("fetching votes for poll %s: %v", poll.ID.Hex(), err)
+			http.Error(w, "Failed to retrieve votes", http.StatusBadGateway)
 			return
 		}
-		responseData.Votes = votes
+		results := model.Aggregate(poll, votes)
+		resp.Votes = votes
+		resp.Results = &results
 	}
 
 	if !isOwner {
-		// Hide identifiers from vote key access.
+		// Identifiers are only shown to the owner.
 		poll.ID = bson.NilObjectID
 		poll.PollUUID = ""
 		poll.VoteKey = ""
 	}
-	responseData.Poll = poll
-	response(w, http.StatusOK, responseData)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) UpdatePoll(w http.ResponseWriter, r *http.Request) {
-	pollUUID := r.PathValue("poll_uuid")
-	if pollUUID == "" {
-		http.Error(w, "Missing poll UUID", http.StatusBadRequest)
+	poll, ok := decodePoll(w, r)
+	if !ok {
 		return
 	}
-
-	var poll model.Poll
-	if err := json.NewDecoder(r.Body).Decode(&poll); err != nil {
-		http.Error(w, "Invalid request payload", http.StatusBadRequest)
-		return
-	}
-
-	err := h.repository.Update(r.Context(), pollUUID, &poll)
+	updated, err := h.store.Update(r.Context(), r.PathValue("poll_uuid"), poll)
 	if err != nil {
-		http.Error(w, "Failed to update poll", http.StatusInternalServerError)
+		writeError(w, err)
 		return
 	}
-
-	var updatedPoll *model.Poll
-	updatedPoll, err = h.repository.GetByKey(r.Context(), pollUUID)
-	if err != nil {
-		http.Error(w, "Failed to retrieve updated poll", http.StatusInternalServerError)
-		return
-	}
-	response(w, http.StatusOK, updatedPoll)
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (h *Handler) DeletePoll(w http.ResponseWriter, r *http.Request) {
-	pollUUID := r.PathValue("poll_uuid")
-	if pollUUID == "" {
-		http.Error(w, "Missing poll UUID", http.StatusBadRequest)
+	if err := h.store.Delete(r.Context(), r.PathValue("poll_uuid")); err != nil {
+		writeError(w, err)
 		return
 	}
-
-	err := h.repository.Delete(r.Context(), pollUUID)
-	if err != nil {
-		http.Error(w, "Failed to delete poll", http.StatusInternalServerError)
-		return
-	}
-	resp := "Poll deleted successfully"
-	response(w, http.StatusOK, resp)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) InternalGetPoll(w http.ResponseWriter, r *http.Request) {
-	voteKey := r.PathValue("vote_key")
-	if voteKey == "" {
-		http.Error(w, "Missing vote key", http.StatusBadRequest)
-		return
-	}
-
-	headerSecret := r.Header.Get(h.internalSecretHeader)
-	if headerSecret == "" || subtle.ConstantTimeCompare([]byte(headerSecret), []byte(h.internalSecret)) == 0 {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	poll, err := h.repository.GetByKey(r.Context(), voteKey)
+	poll, err := h.store.GetByVoteKey(r.Context(), r.PathValue("vote_key"))
 	if err != nil {
-		http.Error(w, "Failed to retrieve poll", http.StatusInternalServerError)
+		writeError(w, err)
 		return
 	}
-	response(w, http.StatusOK, poll)
+	writeJSON(w, http.StatusOK, poll)
 }
 
-func response(w http.ResponseWriter, status int, data any) {
+// requireInternal only lets requests through that carry the internal secret.
+func (h *Handler) requireInternal(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		secret := r.Header.Get(h.internalSecretHeader)
+		if secret == "" || subtle.ConstantTimeCompare([]byte(secret), []byte(h.internalSecret)) == 0 {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
+
+// decodePoll reads and validates a poll from the request body. On failure it
+// writes the error response and returns false.
+func decodePoll(w http.ResponseWriter, r *http.Request) (*model.Poll, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+
+	var poll model.Poll
+	if err := json.NewDecoder(r.Body).Decode(&poll); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+			return nil, false
+		}
+		http.Error(w, "Invalid request payload", http.StatusBadRequest)
+		return nil, false
+	}
+	if err := poll.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return nil, false
+	}
+	return &poll, true
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, repository.ErrPollNotFound) {
+		http.Error(w, "Poll not found", http.StatusNotFound)
+		return
+	}
+	log.Printf("internal error: %v", err)
+	http.Error(w, "Internal server error", http.StatusInternalServerError)
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		log.Printf("writing response: %v", err)
+	}
 }

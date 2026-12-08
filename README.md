@@ -50,10 +50,30 @@ Responsible for managing poll definitions and presenting aggregated analytics.
 | Method | Endpoint | Description | Access Requirement | Request Body | Response Body |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/polls` | Create a new poll | Public | Full DB-Object except ids and timestamps, open_until is optional | Full DB-Object including ids |
-| `GET` | `/polls/{vote_key/poll_uuid}` | View poll details & options, returns the results when criteria applies | Public (`vote_key`) or Private (`poll_uuid`) | - | Full DB object excluding ids if not called with the `poll_uuid`. If criteria matches, the results are attached as `"votes": [[1, 2, 3], [1, 2], [2, 3]]`. The `vote_uuid` will never be shown. |
+| `GET` | `/polls/{vote_key/poll_uuid}` | View poll details & options, returns the results when criteria applies | Public (`vote_key`) or Private (`poll_uuid`) | - | Full DB object excluding ids (`id`, `poll_uuid`, `vote_key`) if not called with the `poll_uuid`. If criteria matches, the raw ballots are attached as `"votes": [[1, 2, 3], [1, 2], [2, 3]]` and the aggregated analysis as `"results"` (see below). The `vote_uuid` will never be shown. |
 | `PUT` | `/polls/{poll_uuid}` | Edit an existing poll | Private (`poll_uuid`) | Full DB-Object except ids and timestamps, open_until is optional | Full DB-Object including ids |
-| `DELETE` | `/polls/{poll_uuid}` | Delete a poll | Private (`poll_uuid`) | - | - |
-| `GET` | `/internal/polls/{vote_key}` | Get the details for a poll with the provided vote key | Internal (`internal_secret`) | - | Full DB-Object |
+| `DELETE` | `/polls/{poll_uuid}` | Delete a poll | Private (`poll_uuid`) | - | - (`204 No Content`) |
+| `GET` | `/internal/polls/{vote_key}` | Get the details for a poll with the provided vote key (the `poll_uuid` is not accepted here) | Internal (`internal_secret`) | - | Full DB-Object |
+
+Unknown keys return `404 Not Found`. Invalid poll definitions return `400 Bad Request`: `title` and `question` must not be empty, at least two options are required, option ids must be unique and labels must not be empty.
+
+##### Results object
+
+```json
+{
+    "total_votes": 4, // number of ballots (participants)
+    "options": [
+        { "id": 1, "label": "Go", "count": 3, "percentage": 75.0 },
+        { "id": 2, "label": "Rust", "count": 2, "percentage": 50.0 }
+    ]
+}
+```
+
+`percentage` is the share of ballots that selected the option, rounded to one decimal. With `allow_multiple=true` the percentages can add up to more than 100.
+
+##### Editing a poll that already has votes
+
+Options and `allow_multiple` can still be changed after votes were cast. Existing ballots are not modified: option ids that no longer exist are ignored in `results` (they remain in the raw `votes`).
 
 ##### Result display criteria
 
@@ -67,7 +87,7 @@ Results are returned from `GET /polls/{vote_key/poll_uuid}` if the listed criter
 
 ```json
 {
-    "_id": 1, // internal id from MongoDB
+    "id": "string", // internal id from MongoDB (stored as _id)
     "poll_uuid": "string", // unique id to edit the poll
     "title": "string",
     "question": "string",
@@ -120,7 +140,7 @@ Responsible for validating incoming ballots and maintaining vote state.
 
 ## Tech Stack
 
-* **Language**: Go (Golang) 1.22+
+* **Language**: Go (Golang) 1.27+
 * **Communication**: REST over HTTP/JSON
 * **Identifiers**: UUID v4 (`github.com/google/uuid`)
 * **Containerization**: Docker & Docker Compose *(Recommended for local orchestration)*
@@ -131,36 +151,56 @@ Responsible for validating incoming ballots and maintaining vote state.
 ## Getting Started
 
 ### Prerequisites
-* [Go 1.22+](https://go.dev/dl/) installed on your machine
+* [Go 1.27+](https://go.dev/dl/) installed on your machine
 * Docker & Docker Compose (optional, for running both services together)
+
+### Configuration
+
+Both services are configured via environment variables. All variables are required.
+
+| Variable | Poll Service | Vote Service |
+| :--- | :--- | :--- |
+| MongoDB connection | `MONGO_URI` | `MONGO_URL` |
+| `INTERNAL_SECRET` | Shared secret for the internal endpoints (same value in both services) | same |
+| `INTERNAL_SECRET_HEADER` | Name of the header carrying the secret, e.g. `X-Internal-Secret` (same value in both services) | same |
+| `INTERNAL_URL` | Base URL of the vote service, e.g. `http://localhost:5080` | Full URL of the poll service's internal endpoint, e.g. `http://localhost:5081/internal/polls` |
+| `PORT` | Listen port (Docker image default: `5081`) | Listen port (Docker image default: `5080`) |
 
 ### Running Locally
 
 1. **Clone the repository**
    ```bash
    git clone https://github.com/mzaschel/go-micro.git
-   cd simple-poll-service
+   cd go-micro
    ```
 
 2. **Start the Poll Microservice**
    ```bash
-   cd poll-service
+   cd poll
    go mod download
-   go run ./cmd/server
+   MONGO_URI=mongodb://localhost:27017 INTERNAL_SECRET=changeme INTERNAL_SECRET_HEADER=X-Internal-Secret \
+     INTERNAL_URL=http://localhost:5080 PORT=5081 go run .
    ```
 
 3. **Start the Vote Microservice** *(in a new terminal)*
    ```bash
-   cd vote-service
+   cd vote
    go mod download
-   go run ./cmd/server
+   MONGO_URL=mongodb://localhost:27017 INTERNAL_SECRET=changeme INTERNAL_SECRET_HEADER=X-Internal-Secret \
+     INTERNAL_URL=http://localhost:5081/internal/polls PORT=5080 go run .
+   ```
+
+4. **Run the tests**
+   ```bash
+   cd poll
+   go test ./...
    ```
 
 ### Quick Usage Example
 
 **1. Create a Poll**
 ```bash
-curl -X POST http://localhost:8080/polls \
+curl -X POST http://localhost:5081/polls \
   -H "Content-Type: application/json" \
   -d '{
     "title": "Tech Stack Survey",
@@ -181,7 +221,7 @@ curl -X POST http://localhost:8080/polls \
 
 **2. Cast a Vote**
 ```bash
-curl -X POST http://localhost:8081/votes \
+curl -X POST http://localhost:5080/votes \
   -H "Content-Type: application/json" \
   -d '{
     "vote_key": "<POLL_VOTE_KEY>",
@@ -192,7 +232,7 @@ curl -X POST http://localhost:8081/votes \
 
 **3. Change Your Vote**
 ```bash
-curl -X PUT http://localhost:8081/votes/<YOUR_VOTE_UUID> \
+curl -X PUT http://localhost:5080/votes/<YOUR_VOTE_UUID> \
   -H "Content-Type: application/json" \
   -d '{
     "option_ids": [1, 4]
