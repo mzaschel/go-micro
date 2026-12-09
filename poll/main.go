@@ -29,6 +29,7 @@ func run() error {
 	internalSecretHeader := os.Getenv("INTERNAL_SECRET_HEADER")
 	internalURL := os.Getenv("INTERNAL_URL") // base URL of the vote service
 	port := os.Getenv("PORT")
+	allowedCORSOrigins := os.Getenv("ALLOWED_CORS_ORIGINS")
 
 	if uri == "" || internalSecret == "" || internalSecretHeader == "" || internalURL == "" || port == "" {
 		return errors.New("required environment variables missing (MONGO_URI, INTERNAL_SECRET, INTERNAL_SECRET_HEADER, INTERNAL_URL, PORT)")
@@ -61,7 +62,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           h.Routes(),
+		Handler:           handler.WithCORS(h.Routes(), allowedCORSOrigins),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

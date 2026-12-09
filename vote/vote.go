@@ -18,6 +18,7 @@ func main() {
 	internalSecretHeader := os.Getenv("INTERNAL_SECRET_HEADER")
 	internalURL := os.Getenv("INTERNAL_URL")
 	port := os.Getenv("PORT")
+	allowedCORSOrigins := os.Getenv("ALLOWED_CORS_ORIGINS")
 
 	if mongoURL == "" || internalSecret == "" || internalSecretHeader == "" || internalURL == "" || port == "" {
 		log.Fatal("required environment variables missing (MONGO_URL, INTERNAL_SECRET, INTERNAL_SECRET_HEADER, INTERNAL_URL, PORT)")
@@ -53,7 +54,7 @@ func main() {
 
 	pollClient := NewPollClient(internalURL, internalSecretHeader, internalSecret)
 	logic := NewLogic(voteRepo, pollClient)
-	server := NewVoteServer(logic, internalSecret, internalSecretHeader, port)
+	server := NewVoteServer(logic, internalSecret, internalSecretHeader, port, allowedCORSOrigins)
 
 	if err := server.Run(ctx); err != nil {
 		log.Fatalf("server error: %v", err)

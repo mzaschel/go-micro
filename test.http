@@ -28,3 +28,14 @@ GET  {{pollUrl}}/polls/10ceae35-1081-40f1-b753-3877dca59343
 
 ### 
 GET {{pollUrl}}/polls/8abafea2-ca02-4279-beb0-dccb82745e05
+
+### Vote for a poll
+POST {{voteUrl}}/votes
+
+{
+  "vote_key": "8abafea2-ca02-4279-beb0-dccb82745e05",
+  "option_ids": [1, 3]
+}
+
+###
+GET {{pollUrl}}/polls/4b9bdd14-eaa3-45e3-8776-6d53e3cbd37c

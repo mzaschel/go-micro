@@ -114,42 +114,6 @@
       box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
     }
 
-    .config-toggle {
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text-muted);
-      padding: 7px 12px;
-      border-radius: var(--radius-sm);
-      font-size: 0.85rem;
-      font-weight: 500;
-      cursor: pointer;
-    }
-
-    .config-toggle:hover {
-      border-color: var(--border-strong);
-      color: var(--text);
-    }
-
-    .config-bar {
-      display: none;
-      background: var(--surface-alt);
-      border-top: 1px solid var(--border);
-    }
-
-    .config-bar.open {
-      display: block;
-    }
-
-    .config-inner {
-      max-width: 920px;
-      margin: 0 auto;
-      padding: 14px 20px;
-      display: grid;
-      grid-template-columns: 1fr 1fr auto;
-      gap: 12px;
-      align-items: end;
-    }
-
     main {
       max-width: 920px;
       margin: 28px auto 0;
@@ -581,7 +545,6 @@
     }
 
     @media (max-width: 680px) {
-      .config-inner,
       .grid-2 {
         grid-template-columns: 1fr;
       }
@@ -604,22 +567,6 @@
         <button class="tab-btn" data-tab="create">Create Poll</button>
         <button class="tab-btn" data-tab="manage">Manage Poll</button>
       </nav>
-
-      <button class="config-toggle" id="configToggleBtn" type="button">API Settings</button>
-    </div>
-
-    <div class="config-bar" id="configBar">
-      <div class="config-inner">
-        <div>
-          <label for="pollApiUrl">Poll Service Base URL</label>
-          <input type="url" id="pollApiUrl" placeholder="http://localhost:8080" />
-        </div>
-        <div>
-          <label for="voteApiUrl">Vote Service Base URL</label>
-          <input type="url" id="voteApiUrl" placeholder="http://localhost:8081" />
-        </div>
-        <button class="btn btn-primary" id="saveConfigBtn" type="button">Save</button>
-      </div>
     </div>
   </header>
 
@@ -669,11 +616,11 @@
           <div id="voteActionFeedback"></div>
 
           <div class="receipt-box" id="voteReceiptBox" style="display: none;">
-            <strong>Your Vote Receipt (<code>vote_uuid</code>)</strong>
-            <p class="muted">Keep this secret UUID to view, change, or delete your vote while the poll is open.</p>
+            <strong>Your Vote Receipt Link</strong>
+            <p class="muted">Save this private link to view, change, or delete your vote while the poll is open.</p>
             <div class="code-row">
-              <span id="receiptVoteUuid"></span>
-              <button class="btn btn-secondary btn-sm" type="button" id="copyVoteUuidBtn">Copy</button>
+              <span id="receiptVoteUrl"></span>
+              <button class="btn btn-secondary btn-sm" type="button" id="copyVoteUrlBtn">Copy Link</button>
             </div>
           </div>
         </div>
@@ -760,20 +707,17 @@
         <div class="receipt-box" id="createdPollReceipt" style="display: none;">
           <strong style="color: var(--success);">Poll Created Successfully</strong>
           <div style="margin-top: 12px;">
-            <span class="muted">Public <code>vote_key</code> (share with voters)</span>
+            <span class="muted">Public Voter Link (share with participants)</span>
             <div class="code-row">
-              <span id="createdVoteKey"></span>
-              <div class="row">
-                <button class="btn btn-secondary btn-sm" type="button" id="copyCreatedVoteKeyBtn">Copy Key</button>
-                <button class="btn btn-secondary btn-sm" type="button" id="copyShareLinkBtn">Copy Link</button>
-              </div>
+              <span id="createdVoteUrl"></span>
+              <button class="btn btn-secondary btn-sm" type="button" id="copyShareLinkBtn">Copy Link</button>
             </div>
           </div>
           <div style="margin-top: 12px;">
-            <span class="muted">Private <code>poll_uuid</code> (keep secret to edit or close)</span>
+            <span class="muted">Private Admin Link (keep secret to edit, close, or delete)</span>
             <div class="code-row">
-              <span id="createdPollUuid"></span>
-              <button class="btn btn-secondary btn-sm" type="button" id="copyCreatedPollUuidBtn">Copy UUID</button>
+              <span id="createdAdminUrl"></span>
+              <button class="btn btn-secondary btn-sm" type="button" id="copyAdminLinkBtn">Copy Link</button>
             </div>
           </div>
           <div class="row" style="margin-top: 14px;">
@@ -813,7 +757,10 @@
           <div class="card-header">
             <div>
               <h2>Edit Poll</h2>
-              <p class="muted">Public <code>vote_key</code>: <strong id="adminVoteKeyDisplay"></strong></p>
+              <div class="row" style="margin-top: 6px;">
+                <span class="muted">Shareable voter link: <code id="adminVoteUrlDisplay"></code></span>
+                <button class="btn btn-secondary btn-sm" type="button" id="copyAdminVoteUrlBtn">Copy Link</button>
+              </div>
             </div>
             <div class="badges" id="adminPollBadges"></div>
           </div>
@@ -886,24 +833,39 @@
 
   <script>
     (() => {
+      // ---------- Configuration ----------
+      const POLL_API_URL = "http://localhost:8080";
+      const VOTE_API_URL = "http://localhost:8081";
+      const FRONTEND_URL = "http://localhost:3000/index.html";
+
       const STORAGE_KEYS = {
-        config: "sps_api_config",
         receipts: "sps_vote_receipts",
         recentPolls: "sps_recent_polls",
       };
 
       const state = {
-        config: loadJSON(STORAGE_KEYS.config, {
-          pollApiUrl: "http://localhost:8080",
-          voteApiUrl: "http://localhost:8081",
-        }),
         activePoll: null,
         activeLookupKey: "",
+        activeVoteKey: "",
         activeVoteUuid: "",
         activeAdminPoll: null,
         activeAdminUuid: "",
         lastCreatedPoll: null,
       };
+
+      // ---------- Shareable URL Builder ----------
+      // type: "vote" (public poll link), "admin" (manage poll link), "receipt" (voter receipt link)
+      function createShareableUrl(type, id) {
+        const paramByType = {
+          vote: "key",
+          admin: "admin",
+          receipt: "vote",
+        };
+        const param = paramByType[type];
+        if (!param || !id) return FRONTEND_URL;
+        const separator = FRONTEND_URL.includes("?") ? "&" : "?";
+        return `${FRONTEND_URL}${separator}${param}=${encodeURIComponent(id)}`;
+      }
 
       // ---------- Utilities ----------
       function loadJSON(key, fallback) {
@@ -1013,7 +975,7 @@
         return data;
       }
 
-      // ---------- Tabs & Config ----------
+      // ---------- Tabs ----------
       function switchTab(tabName) {
         document.querySelectorAll(".tab-btn").forEach((btn) => {
           btn.classList.toggle("active", btn.dataset.tab === tabName);
@@ -1025,25 +987,6 @@
 
       document.querySelectorAll(".tab-btn").forEach((btn) => {
         btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-      });
-
-      const pollApiInput = document.getElementById("pollApiUrl");
-      const voteApiInput = document.getElementById("voteApiUrl");
-      pollApiInput.value = state.config.pollApiUrl;
-      voteApiInput.value = state.config.voteApiUrl;
-
-      document.getElementById("configToggleBtn").addEventListener("click", () => {
-        document.getElementById("configBar").classList.toggle("open");
-      });
-
-      document.getElementById("saveConfigBtn").addEventListener("click", () => {
-        state.config = {
-          pollApiUrl: cleanBaseUrl(pollApiInput.value) || "http://localhost:8080",
-          voteApiUrl: cleanBaseUrl(voteApiInput.value) || "http://localhost:8081",
-        };
-        saveJSON(STORAGE_KEYS.config, state.config);
-        document.getElementById("configBar").classList.remove("open");
-        toast("API URLs saved", "success");
       });
 
       // ---------- Option Editor Helper ----------
@@ -1149,10 +1092,12 @@
         showAlert("voteActionFeedback", "");
 
         try {
-          const poll = await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(keyOrUuid)}`);
+          const poll = await apiFetch(POLL_API_URL, `/polls/${encodeURIComponent(keyOrUuid)}`);
+          const effectiveVoteKey = poll.vote_key || keyOrUuid;
           state.activePoll = poll;
           state.activeLookupKey = keyOrUuid;
-          state.activeVoteUuid = knownVoteUuid || getSavedReceipt(poll.vote_key);
+          state.activeVoteKey = effectiveVoteKey;
+          state.activeVoteUuid = knownVoteUuid || getSavedReceipt(effectiveVoteKey);
 
           renderActivePoll(poll, preselectedOptionIds);
         } catch (err) {
@@ -1211,7 +1156,7 @@
         const receiptBox = document.getElementById("voteReceiptBox");
         if (hasVote) {
           receiptBox.style.display = "block";
-          document.getElementById("receiptVoteUuid").textContent = state.activeVoteUuid;
+          document.getElementById("receiptVoteUrl").textContent = createShareableUrl("receipt", state.activeVoteUuid);
         } else {
           receiptBox.style.display = "none";
         }
@@ -1252,15 +1197,15 @@
 
         showAlert("voteActionFeedback", "");
         try {
-          const vote = await apiFetch(state.config.voteApiUrl, "/votes", {
+          const vote = await apiFetch(VOTE_API_URL, "/votes", {
             method: "POST",
             body: JSON.stringify({
-              vote_key: state.activePoll.vote_key,
+              vote_key: state.activeVoteKey,
               option_ids: optionIds,
             }),
           });
           state.activeVoteUuid = vote.vote_uuid;
-          saveReceipt(state.activePoll.vote_key, vote.vote_uuid);
+          saveReceipt(state.activeVoteKey, vote.vote_uuid);
           toast("Vote cast successfully!", "success");
           await loadPollForVoting(state.activeLookupKey, vote.option_ids, vote.vote_uuid);
         } catch (err) {
@@ -1278,7 +1223,7 @@
 
         showAlert("voteActionFeedback", "");
         try {
-          const updated = await apiFetch(state.config.voteApiUrl, `/votes/${encodeURIComponent(state.activeVoteUuid)}`, {
+          const updated = await apiFetch(VOTE_API_URL, `/votes/${encodeURIComponent(state.activeVoteUuid)}`, {
             method: "PUT",
             body: JSON.stringify({ option_ids: optionIds }),
           });
@@ -1295,11 +1240,11 @@
 
         showAlert("voteActionFeedback", "");
         try {
-          await apiFetch(state.config.voteApiUrl, `/votes/${encodeURIComponent(state.activeVoteUuid)}`, {
+          await apiFetch(VOTE_API_URL, `/votes/${encodeURIComponent(state.activeVoteUuid)}`, {
             method: "DELETE",
           });
-          if (state.activePoll) {
-            saveReceipt(state.activePoll.vote_key, "");
+          if (state.activeVoteKey) {
+            saveReceipt(state.activeVoteKey, "");
           }
           state.activeVoteUuid = "";
           toast("Vote deleted", "success");
@@ -1309,25 +1254,28 @@
         }
       });
 
-      document.getElementById("copyVoteUuidBtn").addEventListener("click", () => {
-        copyText(state.activeVoteUuid, "vote_uuid copied");
+      document.getElementById("copyVoteUrlBtn").addEventListener("click", () => {
+        copyText(createShareableUrl("receipt", state.activeVoteUuid), "Vote receipt link copied");
       });
+
+      async function loadExistingVote(uuid) {
+        showAlert("existingVoteFeedback", "");
+        try {
+          const vote = await apiFetch(VOTE_API_URL, `/votes/${encodeURIComponent(uuid)}`);
+          document.getElementById("lookupPollKey").value = vote.vote_key;
+          saveReceipt(vote.vote_key, vote.vote_uuid);
+          await loadPollForVoting(vote.vote_key, vote.option_ids, vote.vote_uuid);
+          showAlert("existingVoteFeedback", "Loaded your vote. You can update or delete it above.", "success");
+        } catch (err) {
+          showAlert("existingVoteFeedback", err.message, "error");
+        }
+      }
 
       document.getElementById("loadVoteForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const uuid = document.getElementById("lookupVoteUuid").value.trim();
         if (!uuid) return;
-        showAlert("existingVoteFeedback", "");
-
-        try {
-          const vote = await apiFetch(state.config.voteApiUrl, `/votes/${encodeURIComponent(uuid)}`);
-          document.getElementById("lookupPollKey").value = vote.vote_key;
-          saveReceipt(vote.vote_key, vote.vote_uuid);
-          await loadPollForVoting(vote.vote_key, vote.option_ids, vote.vote_uuid);
-          showAlert("existingVoteFeedback", `Loaded vote for poll ${vote.vote_key}. You can update or delete it above.`, "success");
-        } catch (err) {
-          showAlert("existingVoteFeedback", err.message, "error");
-        }
+        await loadExistingVote(uuid);
       });
 
       // ---------- Tab 2: Create Poll ----------
@@ -1363,18 +1311,23 @@
         card.style.display = "block";
         container.innerHTML = "";
         list.forEach((item) => {
+          const shareUrl = createShareableUrl("vote", item.vote_key);
           const row = document.createElement("div");
           row.className = "history-item";
           row.innerHTML = `
             <div>
               <strong>${escapeHtml(item.title)}</strong>
-              <div class="muted">vote_key: <code>${escapeHtml(item.vote_key)}</code></div>
+              <div class="muted"><code>${escapeHtml(shareUrl)}</code></div>
             </div>
             <div class="row">
+              <button class="btn btn-secondary btn-sm copy-link-btn" type="button">Copy Link</button>
               <button class="btn btn-secondary btn-sm vote-btn" type="button">Vote</button>
               <button class="btn btn-secondary btn-sm manage-btn" type="button">Manage</button>
             </div>
           `;
+          row.querySelector(".copy-link-btn").addEventListener("click", () => {
+            copyText(shareUrl, "Voter link copied");
+          });
           row.querySelector(".vote-btn").addEventListener("click", () => {
             document.getElementById("lookupPollKey").value = item.vote_key;
             switchTab("vote");
@@ -1414,15 +1367,15 @@
         }
 
         try {
-          const created = await apiFetch(state.config.pollApiUrl, "/polls", {
+          const created = await apiFetch(POLL_API_URL, "/polls", {
             method: "POST",
             body: JSON.stringify(payload),
           });
           state.lastCreatedPoll = created;
           saveRecentPoll(created);
 
-          document.getElementById("createdVoteKey").textContent = created.vote_key;
-          document.getElementById("createdPollUuid").textContent = created.poll_uuid;
+          document.getElementById("createdVoteUrl").textContent = createShareableUrl("vote", created.vote_key);
+          document.getElementById("createdAdminUrl").textContent = createShareableUrl("admin", created.poll_uuid);
           document.getElementById("createdPollReceipt").style.display = "block";
           toast("Poll created!", "success");
         } catch (err) {
@@ -1430,20 +1383,14 @@
         }
       });
 
-      document.getElementById("copyCreatedVoteKeyBtn").addEventListener("click", () => {
-        if (state.lastCreatedPoll) copyText(state.lastCreatedPoll.vote_key, "vote_key copied");
-      });
-
-      document.getElementById("copyCreatedPollUuidBtn").addEventListener("click", () => {
-        if (state.lastCreatedPoll) copyText(state.lastCreatedPoll.poll_uuid, "poll_uuid copied");
-      });
-
       document.getElementById("copyShareLinkBtn").addEventListener("click", () => {
         if (!state.lastCreatedPoll) return;
-        const url = new URL(window.location.href);
-        url.searchParams.delete("admin");
-        url.searchParams.set("key", state.lastCreatedPoll.vote_key);
-        copyText(url.toString(), "Share link copied");
+        copyText(createShareableUrl("vote", state.lastCreatedPoll.vote_key), "Voter link copied");
+      });
+
+      document.getElementById("copyAdminLinkBtn").addEventListener("click", () => {
+        if (!state.lastCreatedPoll) return;
+        copyText(createShareableUrl("admin", state.lastCreatedPoll.poll_uuid), "Admin link copied");
       });
 
       document.getElementById("openCreatedInVoteBtn").addEventListener("click", () => {
@@ -1471,7 +1418,7 @@
         showAlert("adminActionFeedback", "");
 
         try {
-          const poll = await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(pollUuid)}`);
+          const poll = await apiFetch(POLL_API_URL, `/polls/${encodeURIComponent(pollUuid)}`);
           state.activeAdminPoll = poll;
           state.activeAdminUuid = pollUuid;
           renderAdminPoll(poll);
@@ -1483,7 +1430,7 @@
 
       function renderAdminPoll(poll) {
         document.getElementById("adminPollContainer").style.display = "block";
-        document.getElementById("adminVoteKeyDisplay").textContent = poll.vote_key || "";
+        document.getElementById("adminVoteUrlDisplay").textContent = createShareableUrl("vote", poll.vote_key || "");
 
         const open = isPollOpen(poll);
         document.getElementById("adminPollBadges").innerHTML = `
@@ -1519,6 +1466,11 @@
         await loadPollForAdmin(uuid);
       });
 
+      document.getElementById("copyAdminVoteUrlBtn").addEventListener("click", () => {
+        if (!state.activeAdminPoll) return;
+        copyText(createShareableUrl("vote", state.activeAdminPoll.vote_key), "Voter link copied");
+      });
+
       document.getElementById("refreshAdminBtn").addEventListener("click", async () => {
         if (!state.activeAdminUuid) return;
         await loadPollForAdmin(state.activeAdminUuid);
@@ -1548,7 +1500,7 @@
         };
 
         try {
-          await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(state.activeAdminUuid)}`, {
+          await apiFetch(POLL_API_URL, `/polls/${encodeURIComponent(state.activeAdminUuid)}`, {
             method: "PUT",
             body: JSON.stringify(payload),
           });
@@ -1575,7 +1527,7 @@
 
         showAlert("adminActionFeedback", "");
         try {
-          await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(state.activeAdminUuid)}`, {
+          await apiFetch(POLL_API_URL, `/polls/${encodeURIComponent(state.activeAdminUuid)}`, {
             method: "DELETE",
           });
           const list = loadJSON(STORAGE_KEYS.recentPolls, []).filter((p) => p.poll_uuid !== state.activeAdminUuid);
@@ -1597,10 +1549,15 @@
       const params = new URLSearchParams(window.location.search);
       const keyParam = params.get("key");
       const adminParam = params.get("admin");
+      const voteParam = params.get("vote");
       if (adminParam) {
         document.getElementById("adminPollUuidInput").value = adminParam;
         switchTab("manage");
         loadPollForAdmin(adminParam);
+      } else if (voteParam) {
+        document.getElementById("lookupVoteUuid").value = voteParam;
+        switchTab("vote");
+        loadExistingVote(voteParam);
       } else if (keyParam) {
         document.getElementById("lookupPollKey").value = keyParam;
         switchTab("vote");

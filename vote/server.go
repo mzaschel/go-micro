@@ -18,9 +18,10 @@ type VoteServer struct {
 	internalSecret       string
 	internalSecretHeader string
 	addr                 string
+	allowedCORSOrigins   string
 }
 
-func NewVoteServer(logic *Logic, internalSecret, internalSecretHeader, port string) *VoteServer {
+func NewVoteServer(logic *Logic, internalSecret, internalSecretHeader, port, allowedCORSOrigins string) *VoteServer {
 	addr := port
 	if !strings.Contains(addr, ":") {
 		addr = ":" + addr
@@ -30,6 +31,7 @@ func NewVoteServer(logic *Logic, internalSecret, internalSecretHeader, port stri
 		internalSecret:       internalSecret,
 		internalSecretHeader: internalSecretHeader,
 		addr:                 addr,
+		allowedCORSOrigins:   allowedCORSOrigins,
 	}
 }
 
@@ -40,7 +42,7 @@ func (vs *VoteServer) Handler() http.Handler {
 	mux.HandleFunc("GET /votes/{voteUuid}", vs.getVote)
 	mux.HandleFunc("DELETE /votes/{voteUuid}", vs.deleteVote)
 	mux.HandleFunc("GET /internal/votes/{voteKey}", vs.requireAuth(vs.getVotesInternal))
-	return mux
+	return withCORS(mux, vs.allowedCORSOrigins)
 }
 
 func (vs *VoteServer) Run(ctx context.Context) error {
@@ -196,4 +198,47 @@ func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (T, error) {
 	}
 
 	return data, nil
+}
+
+// withCORS wraps next with CORS handling configured via a comma-separated list
+// of allowed origins (e.g. from ALLOWED_CORS_ORIGINS). Use "*" to allow any origin.
+func withCORS(next http.Handler, allowedOrigins string) http.Handler {
+	allowAll := false
+	allowed := make(map[string]struct{})
+	for _, origin := range strings.Split(allowedOrigins, ",") {
+		trimmed := strings.TrimSpace(origin)
+		if trimmed == "" {
+			continue
+		}
+		if trimmed == "*" {
+			allowAll = true
+			break
+		}
+		allowed[trimmed] = struct{}{}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			if allowAll {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept")
+				w.Header().Set("Access-Control-Max-Age", "86400")
+			} else if _, ok := allowed[origin]; ok {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Add("Vary", "Origin")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept")
+				w.Header().Set("Access-Control-Max-Age", "86400")
+			}
+		}
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
