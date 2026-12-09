@@ -6,11 +6,12 @@ services:
     restart: unless-stopped
     ports:
       - "5081:5081" # Von außen erreichbar unter Port 8081 (intern 8080)
-    env_file:
-      - ./poll/.env
     environment:
       - INTERNAL_SECRET=${INTERNAL_SECRET}
       - INTERNAL_SECRET_HEADER=${INTERNAL_SECRET_HEADER}
+      - ALLOWED_CORS_ORIGINS=${ALLOWED_CORS_ORIGINS}
+      - INTERNAL_URL=${POLL_INTERNAL_URL}
+      - MONGO_URI=${POLL_MONGO_URL}
     depends_on:
       - mongo-poll
     networks:
@@ -34,11 +35,12 @@ services:
     restart: unless-stopped
     ports:
       - "5080:5080" # Von außen erreichbar unter Port 8082 (intern 8080)
-    env_file:
-      - ./vote/.env
     environment:
       - INTERNAL_SECRET=${INTERNAL_SECRET}
       - INTERNAL_SECRET_HEADER=${INTERNAL_SECRET_HEADER}
+      - ALLOWED_CORS_ORIGINS=${ALLOWED_CORS_ORIGINS}
+      - INTERNAL_URL=${VOTE_INTERNAL_URL}
+      - MONGO_URL=${VOTE_MONGO_URL}
     depends_on:
       - mongo-vote
     networks:
