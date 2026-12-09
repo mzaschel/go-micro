@@ -1,0 +1,1612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simple Poll Service</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+      --primary-soft: #eef2ff;
+      --success: #059669;
+      --success-soft: #ecfdf5;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --danger-soft: #fef2f2;
+      --warning: #d97706;
+      --warning-soft: #fffbeb;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      padding-bottom: 64px;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .header-inner {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.1rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 0.95rem;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      background: var(--surface-alt);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 7px 14px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--text);
+    }
+
+    .tab-btn.active {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    .config-toggle {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .config-toggle:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .config-bar {
+      display: none;
+      background: var(--surface-alt);
+      border-top: 1px solid var(--border);
+    }
+
+    .config-bar.open {
+      display: block;
+    }
+
+    .config-inner {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 12px;
+      align-items: end;
+    }
+
+    main {
+      max-width: 920px;
+      margin: 28px auto 0;
+      padding: 0 20px;
+    }
+
+    .view {
+      display: none;
+    }
+
+    .view.active {
+      display: block;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    h2 {
+      font-size: 1.25rem;
+      letter-spacing: -0.01em;
+    }
+
+    h3 {
+      font-size: 1.02rem;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      color: var(--text-muted);
+      font-size: 0.92rem;
+      margin-top: 4px;
+    }
+
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    input[type="text"],
+    input[type="url"],
+    input[type="datetime-local"],
+    textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      font-size: 0.95rem;
+      font-family: inherit;
+      color: var(--text);
+      background: var(--surface);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    input:focus,
+    textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 76px;
+    }
+
+    .field {
+      margin-bottom: 16px;
+    }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .row-grow {
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-weight: 500;
+      font-size: 0.92rem;
+      margin-bottom: 0;
+    }
+
+    .checkbox-row input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 16px;
+      border-radius: var(--radius-sm);
+      font-size: 0.92rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--surface-alt);
+    }
+
+    .btn-danger {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger-hover);
+    }
+
+    .btn-ghost-danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: #fecaca;
+    }
+
+    .btn-ghost-danger:hover:not(:disabled) {
+      background: #fee2e2;
+    }
+
+    .btn-sm {
+      padding: 6px 11px;
+      font-size: 0.82rem;
+    }
+
+    .badges {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .badge-open {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+
+    .badge-closed {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .badge-info {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .badge-neutral {
+      background: var(--surface-alt);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }
+
+    .option-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin: 18px 0;
+    }
+
+    .option-choice {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 13px 16px;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      background: var(--surface);
+      margin-bottom: 0;
+      font-weight: 500;
+    }
+
+    .option-choice:hover {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .option-choice.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .option-choice input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--primary);
+      cursor: pointer;
+    }
+
+    .option-editor-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .option-id-pill {
+      min-width: 36px;
+      text-align: center;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 6px;
+    }
+
+    .receipt-box {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-top: 16px;
+    }
+
+    .code-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 12px;
+      margin-top: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.86rem;
+      word-break: break-all;
+    }
+
+    .result-item {
+      margin-bottom: 14px;
+    }
+
+    .result-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-bottom: 5px;
+      gap: 10px;
+    }
+
+    .result-meta span:last-child {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .bar-track {
+      height: 10px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--primary);
+      border-radius: 999px;
+      transition: width 0.3s ease;
+    }
+
+    .alert {
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 0.9rem;
+      margin-top: 12px;
+      border: 1px solid transparent;
+    }
+
+    .alert-info {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: #c7d2fe;
+    }
+
+    .alert-success {
+      background: var(--success-soft);
+      color: var(--success);
+      border-color: #a7f3d0;
+    }
+
+    .alert-warning {
+      background: var(--warning-soft);
+      color: var(--warning);
+      border-color: #fde68a;
+    }
+
+    .alert-error {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: #fecaca;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 20px 0;
+    }
+
+    .history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-alt);
+      flex-wrap: wrap;
+    }
+
+    .muted {
+      color: var(--text-muted);
+      font-size: 0.85rem;
+    }
+
+    .toast-container {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 360px;
+    }
+
+    .toast {
+      background: var(--text);
+      color: #fff;
+      padding: 11px 15px;
+      border-radius: var(--radius-sm);
+      font-size: 0.88rem;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+      animation: slideIn 0.2s ease;
+    }
+
+    .toast.error {
+      background: var(--danger);
+    }
+
+    .toast.success {
+      background: var(--success);
+    }
+
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (max-width: 680px) {
+      .config-inner,
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      .card {
+        padding: 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon">P</div>
+        <span>Simple Poll Service</span>
+      </div>
+
+      <nav class="tabs" aria-label="Main navigation">
+        <button class="tab-btn active" data-tab="vote">Vote &amp; Results</button>
+        <button class="tab-btn" data-tab="create">Create Poll</button>
+        <button class="tab-btn" data-tab="manage">Manage Poll</button>
+      </nav>
+
+      <button class="config-toggle" id="configToggleBtn" type="button">API Settings</button>
+    </div>
+
+    <div class="config-bar" id="configBar">
+      <div class="config-inner">
+        <div>
+          <label for="pollApiUrl">Poll Service Base URL</label>
+          <input type="url" id="pollApiUrl" placeholder="http://localhost:8080" />
+        </div>
+        <div>
+          <label for="voteApiUrl">Vote Service Base URL</label>
+          <input type="url" id="voteApiUrl" placeholder="http://localhost:8081" />
+        </div>
+        <button class="btn btn-primary" id="saveConfigBtn" type="button">Save</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ==================== TAB 1: VOTE & RESULTS ==================== -->
+    <section class="view active" id="view-vote">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Open a Poll</h2>
+            <p class="subtitle">Enter a public <code>vote_key</code> (or private <code>poll_uuid</code>) to view options and vote.</p>
+          </div>
+        </div>
+        <form id="loadPollForm" class="row">
+          <div class="row-grow">
+            <input type="text" id="lookupPollKey" placeholder="Paste vote_key or poll_uuid..." required />
+          </div>
+          <button class="btn btn-primary" type="submit">Load Poll</button>
+        </form>
+        <div id="voteLookupError"></div>
+      </div>
+
+      <div id="activePollContainer" style="display: none;">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 id="pollTitle"></h2>
+              <p class="subtitle" id="pollQuestion"></p>
+            </div>
+            <div class="badges" id="pollBadges"></div>
+          </div>
+
+          <p id="pollDescription" style="margin-bottom: 12px; color: var(--text-muted);"></p>
+          <p class="muted" id="pollTiming"></p>
+
+          <form id="castVoteForm">
+            <div class="option-list" id="voteOptionList"></div>
+
+            <div class="row">
+              <button class="btn btn-primary" type="submit" id="castVoteBtn">Cast Vote</button>
+              <button class="btn btn-secondary" type="button" id="updateVoteBtn" style="display: none;">Update My Vote</button>
+              <button class="btn btn-ghost-danger" type="button" id="deleteVoteBtn" style="display: none;">Delete My Vote</button>
+              <button class="btn btn-secondary" type="button" id="refreshPollBtn">Refresh</button>
+            </div>
+          </form>
+
+          <div id="voteActionFeedback"></div>
+
+          <div class="receipt-box" id="voteReceiptBox" style="display: none;">
+            <strong>Your Vote Receipt (<code>vote_uuid</code>)</strong>
+            <p class="muted">Keep this secret UUID to view, change, or delete your vote while the poll is open.</p>
+            <div class="code-row">
+              <span id="receiptVoteUuid"></span>
+              <button class="btn btn-secondary btn-sm" type="button" id="copyVoteUuidBtn">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="resultsCard">
+          <div class="card-header">
+            <div>
+              <h3>Results</h3>
+              <p class="muted" id="resultsSummary"></p>
+            </div>
+          </div>
+          <div id="resultsBody"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Look Up or Modify an Existing Vote</h3>
+        <p class="subtitle" style="margin-bottom: 14px;">Already voted? Paste your <code>vote_uuid</code> to load your ballot, change your choice, or withdraw it.</p>
+        <form id="loadVoteForm" class="row">
+          <div class="row-grow">
+            <input type="text" id="lookupVoteUuid" placeholder="Paste vote_uuid..." required />
+          </div>
+          <button class="btn btn-secondary" type="submit">Load Vote</button>
+        </form>
+        <div id="existingVoteFeedback"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: CREATE POLL ==================== -->
+    <section class="view" id="view-create">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Create a New Poll</h2>
+            <p class="subtitle">No account required. You will receive a public <code>vote_key</code> and a secret <code>poll_uuid</code>.</p>
+          </div>
+        </div>
+
+        <form id="createPollForm">
+          <div class="field">
+            <label for="createTitle">Title</label>
+            <input type="text" id="createTitle" placeholder="e.g. Tech Stack Survey" required />
+          </div>
+
+          <div class="field">
+            <label for="createQuestion">Question</label>
+            <input type="text" id="createQuestion" placeholder="e.g. What is your favorite programming language?" required />
+          </div>
+
+          <div class="field">
+            <label for="createDescription">Description</label>
+            <textarea id="createDescription" placeholder="Optional context or instructions for voters..."></textarea>
+          </div>
+
+          <div class="field">
+            <label>Options</label>
+            <div id="createOptionsList"></div>
+            <button class="btn btn-secondary btn-sm" type="button" id="addCreateOptionBtn">+ Add Option</button>
+          </div>
+
+          <div class="grid-2 field">
+            <div>
+              <label for="createOpenUntil">Open Until (optional)</label>
+              <input type="datetime-local" id="createOpenUntil" />
+              <p class="muted" style="margin-top: 4px;">Leave empty for a poll that never expires.</p>
+            </div>
+            <div style="display: flex; flex-direction: column; justify-content: center; gap: 12px; padding-top: 12px;">
+              <label class="checkbox-row">
+                <input type="checkbox" id="createAllowMultiple" />
+                Allow multiple selections
+              </label>
+              <label class="checkbox-row">
+                <input type="checkbox" id="createShowResults" checked />
+                Show results before poll closes
+              </label>
+            </div>
+          </div>
+
+          <button class="btn btn-primary" type="submit" id="createPollSubmitBtn">Create Poll</button>
+        </form>
+
+        <div id="createPollFeedback"></div>
+
+        <div class="receipt-box" id="createdPollReceipt" style="display: none;">
+          <strong style="color: var(--success);">Poll Created Successfully</strong>
+          <div style="margin-top: 12px;">
+            <span class="muted">Public <code>vote_key</code> (share with voters)</span>
+            <div class="code-row">
+              <span id="createdVoteKey"></span>
+              <div class="row">
+                <button class="btn btn-secondary btn-sm" type="button" id="copyCreatedVoteKeyBtn">Copy Key</button>
+                <button class="btn btn-secondary btn-sm" type="button" id="copyShareLinkBtn">Copy Link</button>
+              </div>
+            </div>
+          </div>
+          <div style="margin-top: 12px;">
+            <span class="muted">Private <code>poll_uuid</code> (keep secret to edit or close)</span>
+            <div class="code-row">
+              <span id="createdPollUuid"></span>
+              <button class="btn btn-secondary btn-sm" type="button" id="copyCreatedPollUuidBtn">Copy UUID</button>
+            </div>
+          </div>
+          <div class="row" style="margin-top: 14px;">
+            <button class="btn btn-primary btn-sm" type="button" id="openCreatedInVoteBtn">Open in Vote View</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="openCreatedInManageBtn">Manage Poll</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="recentPollsCard" style="display: none;">
+        <h3>Your Recent Polls (Saved Locally)</h3>
+        <div class="history-list" id="recentPollsList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: MANAGE POLL ==================== -->
+    <section class="view" id="view-manage">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Manage Poll (Admin)</h2>
+            <p class="subtitle">Load a poll with its private <code>poll_uuid</code> to edit settings, view owner results, close, or delete it.</p>
+          </div>
+        </div>
+
+        <form id="loadAdminPollForm" class="row">
+          <div class="row-grow">
+            <input type="text" id="adminPollUuidInput" placeholder="Paste private poll_uuid..." required />
+          </div>
+          <button class="btn btn-primary" type="submit">Load Poll</button>
+        </form>
+        <div id="adminLookupError"></div>
+      </div>
+
+      <div id="adminPollContainer" style="display: none;">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Edit Poll</h2>
+              <p class="muted">Public <code>vote_key</code>: <strong id="adminVoteKeyDisplay"></strong></p>
+            </div>
+            <div class="badges" id="adminPollBadges"></div>
+          </div>
+
+          <form id="editPollForm">
+            <div class="field">
+              <label for="editTitle">Title</label>
+              <input type="text" id="editTitle" required />
+            </div>
+
+            <div class="field">
+              <label for="editQuestion">Question</label>
+              <input type="text" id="editQuestion" required />
+            </div>
+
+            <div class="field">
+              <label for="editDescription">Description</label>
+              <textarea id="editDescription"></textarea>
+            </div>
+
+            <div class="field">
+              <label>Options</label>
+              <div id="editOptionsList"></div>
+              <button class="btn btn-secondary btn-sm" type="button" id="addEditOptionBtn">+ Add Option</button>
+            </div>
+
+            <div class="grid-2 field">
+              <div>
+                <label for="editOpenUntil">Open Until (optional)</label>
+                <input type="datetime-local" id="editOpenUntil" />
+                <p class="muted" style="margin-top: 4px;">Clear to remove expiration.</p>
+              </div>
+              <div style="display: flex; flex-direction: column; justify-content: center; gap: 12px; padding-top: 12px;">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="editAllowMultiple" />
+                  Allow multiple selections
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="editShowResults" />
+                  Show results before poll closes
+                </label>
+              </div>
+            </div>
+
+            <div class="row">
+              <button class="btn btn-primary" type="submit">Save Changes</button>
+              <button class="btn btn-secondary" type="button" id="closePollNowBtn">Close Poll Now</button>
+              <button class="btn btn-danger" type="button" id="deletePollBtn">Delete Poll</button>
+            </div>
+          </form>
+
+          <div id="adminActionFeedback"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Owner Results</h3>
+              <p class="muted" id="adminResultsSummary"></p>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" id="refreshAdminBtn">Refresh Results</button>
+          </div>
+          <div id="adminResultsBody"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script>
+    (() => {
+      const STORAGE_KEYS = {
+        config: "sps_api_config",
+        receipts: "sps_vote_receipts",
+        recentPolls: "sps_recent_polls",
+      };
+
+      const state = {
+        config: loadJSON(STORAGE_KEYS.config, {
+          pollApiUrl: "http://localhost:8080",
+          voteApiUrl: "http://localhost:8081",
+        }),
+        activePoll: null,
+        activeLookupKey: "",
+        activeVoteUuid: "",
+        activeAdminPoll: null,
+        activeAdminUuid: "",
+        lastCreatedPoll: null,
+      };
+
+      // ---------- Utilities ----------
+      function loadJSON(key, fallback) {
+        try {
+          const raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch {
+          return fallback;
+        }
+      }
+
+      function saveJSON(key, value) {
+        localStorage.setItem(key, JSON.stringify(value));
+      }
+
+      function cleanBaseUrl(url) {
+        return (url || "").trim().replace(/\/+$/, "");
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function toast(message, type = "") {
+        const container = document.getElementById("toastContainer");
+        const el = document.createElement("div");
+        el.className = `toast ${type}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => el.remove(), 3500);
+      }
+
+      function showAlert(targetId, message, type = "error") {
+        const el = document.getElementById(targetId);
+        if (!message) {
+          el.innerHTML = "";
+          return;
+        }
+        el.innerHTML = `<div class="alert alert-${type}">${escapeHtml(message)}</div>`;
+      }
+
+      async function copyText(text, label = "Copied to clipboard") {
+        try {
+          await navigator.clipboard.writeText(text);
+          toast(label, "success");
+        } catch {
+          toast("Could not copy automatically", "error");
+        }
+      }
+
+      function isPollOpen(poll) {
+        if (!poll || !poll.open_until) return true;
+        return new Date(poll.open_until).getTime() > Date.now();
+      }
+
+      function toDatetimeLocalValue(isoString) {
+        if (!isoString) return "";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return "";
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function fromDatetimeLocalValue(value) {
+        if (!value) return null;
+        const d = new Date(value);
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      }
+
+      async function apiFetch(baseUrl, path, options = {}) {
+        const url = `${cleanBaseUrl(baseUrl)}${path}`;
+        const headers = {
+          Accept: "application/json",
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...(options.headers || {}),
+        };
+
+        let res;
+        try {
+          res = await fetch(url, { ...options, headers });
+        } catch (err) {
+          throw new Error(`Network error reaching ${url}. Check that the service is running and allows CORS.`);
+        }
+
+        if (res.status === 204) return null;
+
+        const text = await res.text();
+        let data = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = text;
+          }
+        }
+
+        if (!res.ok) {
+          const detail = typeof data === "string" ? data : (data?.error || data?.message || JSON.stringify(data));
+          throw new Error(`HTTP ${res.status}: ${detail || res.statusText}`);
+        }
+
+        return data;
+      }
+
+      // ---------- Tabs & Config ----------
+      function switchTab(tabName) {
+        document.querySelectorAll(".tab-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.tab === tabName);
+        });
+        document.querySelectorAll(".view").forEach((view) => {
+          view.classList.toggle("active", view.id === `view-${tabName}`);
+        });
+      }
+
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+      });
+
+      const pollApiInput = document.getElementById("pollApiUrl");
+      const voteApiInput = document.getElementById("voteApiUrl");
+      pollApiInput.value = state.config.pollApiUrl;
+      voteApiInput.value = state.config.voteApiUrl;
+
+      document.getElementById("configToggleBtn").addEventListener("click", () => {
+        document.getElementById("configBar").classList.toggle("open");
+      });
+
+      document.getElementById("saveConfigBtn").addEventListener("click", () => {
+        state.config = {
+          pollApiUrl: cleanBaseUrl(pollApiInput.value) || "http://localhost:8080",
+          voteApiUrl: cleanBaseUrl(voteApiInput.value) || "http://localhost:8081",
+        };
+        saveJSON(STORAGE_KEYS.config, state.config);
+        document.getElementById("configBar").classList.remove("open");
+        toast("API URLs saved", "success");
+      });
+
+      // ---------- Option Editor Helper ----------
+      function addOptionEditorRow(container, label = "", explicitId = null) {
+        const nextId = explicitId ?? (container.children.length + 1);
+        const row = document.createElement("div");
+        row.className = "option-editor-row";
+        row.innerHTML = `
+          <span class="option-id-pill">#${nextId}</span>
+          <input type="text" class="option-label-input" placeholder="Option label..." value="${escapeHtml(label)}" required />
+          <button type="button" class="btn btn-ghost-danger btn-sm remove-opt-btn" title="Remove option">Remove</button>
+        `;
+        row.querySelector(".remove-opt-btn").addEventListener("click", () => {
+          if (container.children.length <= 2) {
+            toast("A poll should have at least 2 options", "error");
+            return;
+          }
+          row.remove();
+          renumberOptionRows(container);
+        });
+        container.appendChild(row);
+      }
+
+      function renumberOptionRows(container) {
+        Array.from(container.children).forEach((row, idx) => {
+          row.querySelector(".option-id-pill").textContent = `#${idx + 1}`;
+        });
+      }
+
+      function collectOptions(container) {
+        return Array.from(container.children).map((row, idx) => ({
+          id: idx + 1,
+          label: row.querySelector(".option-label-input").value.trim(),
+        })).filter((opt) => opt.label.length > 0);
+      }
+
+      // ---------- Results Renderer ----------
+      function renderResults(poll, bodyEl, summaryEl, isOwnerView = false) {
+        if (!Array.isArray(poll.votes)) {
+          summaryEl.textContent = "Hidden";
+          bodyEl.innerHTML = `<div class="alert alert-info">Results will be visible once the poll closes (or when viewed with the private <code>poll_uuid</code>).</div>`;
+          return;
+        }
+
+        const totalBallots = poll.votes.length;
+        const counts = new Map();
+        (poll.options || []).forEach((opt) => counts.set(opt.id, 0));
+
+        let totalSelections = 0;
+        poll.votes.forEach((ballot) => {
+          if (!Array.isArray(ballot)) return;
+          ballot.forEach((optId) => {
+            if (counts.has(optId)) {
+              counts.set(optId, counts.get(optId) + 1);
+              totalSelections++;
+            }
+          });
+        });
+
+        summaryEl.textContent = `${totalBallots} ballot${totalBallots === 1 ? "" : "s"} cast (${totalSelections} total selection${totalSelections === 1 ? "" : "s"})`;
+
+        if (totalBallots === 0) {
+          bodyEl.innerHTML = `<p class="muted">No votes have been cast yet.</p>`;
+          return;
+        }
+
+        const denominator = poll.allow_multiple ? totalBallots : totalSelections || 1;
+        bodyEl.innerHTML = (poll.options || []).map((opt) => {
+          const count = counts.get(opt.id) || 0;
+          const pct = Math.round((count / denominator) * 100);
+          return `
+            <div class="result-item">
+              <div class="result-meta">
+                <span>${escapeHtml(opt.label)}</span>
+                <span>${count} vote${count === 1 ? "" : "s"} (${pct}%)</span>
+              </div>
+              <div class="bar-track">
+                <div class="bar-fill" style="width: ${Math.min(pct, 100)}%;"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+
+      // ---------- Tab 1: Vote & Results ----------
+      function getSavedReceipt(voteKey) {
+        const receipts = loadJSON(STORAGE_KEYS.receipts, {});
+        return receipts[voteKey] || "";
+      }
+
+      function saveReceipt(voteKey, voteUuid) {
+        const receipts = loadJSON(STORAGE_KEYS.receipts, {});
+        if (voteUuid) {
+          receipts[voteKey] = voteUuid;
+        } else {
+          delete receipts[voteKey];
+        }
+        saveJSON(STORAGE_KEYS.receipts, receipts);
+      }
+
+      async function loadPollForVoting(keyOrUuid, preselectedOptionIds = null, knownVoteUuid = "") {
+        showAlert("voteLookupError", "");
+        showAlert("voteActionFeedback", "");
+
+        try {
+          const poll = await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(keyOrUuid)}`);
+          state.activePoll = poll;
+          state.activeLookupKey = keyOrUuid;
+          state.activeVoteUuid = knownVoteUuid || getSavedReceipt(poll.vote_key);
+
+          renderActivePoll(poll, preselectedOptionIds);
+        } catch (err) {
+          document.getElementById("activePollContainer").style.display = "none";
+          showAlert("voteLookupError", err.message, "error");
+        }
+      }
+
+      function renderActivePoll(poll, preselectedOptionIds = null) {
+        document.getElementById("activePollContainer").style.display = "block";
+        document.getElementById("pollTitle").textContent = poll.title || "Untitled Poll";
+        document.getElementById("pollQuestion").textContent = poll.question || "";
+        document.getElementById("pollDescription").textContent = poll.description || "";
+
+        const open = isPollOpen(poll);
+        const badges = [
+          `<span class="badge ${open ? "badge-open" : "badge-closed"}">${open ? "Open" : "Closed"}</span>`,
+          `<span class="badge badge-info">${poll.allow_multiple ? "Multiple Choice" : "Single Choice"}</span>`,
+          `<span class="badge badge-neutral">${poll.show_results_before_closed ? "Live Results" : "Results After Close"}</span>`,
+        ];
+        document.getElementById("pollBadges").innerHTML = badges.join("");
+
+        document.getElementById("pollTiming").textContent = poll.open_until
+          ? `${open ? "Closes" : "Closed"} on ${new Date(poll.open_until).toLocaleString()}`
+          : "No expiration date";
+
+        const optionList = document.getElementById("voteOptionList");
+        const inputType = poll.allow_multiple ? "checkbox" : "radio";
+        const selectedSet = new Set(preselectedOptionIds || []);
+
+        optionList.innerHTML = "";
+        (poll.options || []).forEach((opt) => {
+          const checked = selectedSet.has(opt.id);
+          const label = document.createElement("label");
+          label.className = `option-choice ${checked ? "selected" : ""}`;
+          label.innerHTML = `
+            <input type="${inputType}" name="voteOption" value="${opt.id}" ${checked ? "checked" : ""} ${open ? "" : "disabled"} />
+            <span>${escapeHtml(opt.label)}</span>
+          `;
+          label.querySelector("input").addEventListener("change", () => {
+            optionList.querySelectorAll(".option-choice").forEach((el) => {
+              el.classList.toggle("selected", el.querySelector("input").checked);
+            });
+          });
+          optionList.appendChild(label);
+        });
+
+        const hasVote = Boolean(state.activeVoteUuid);
+        document.getElementById("castVoteBtn").disabled = !open;
+        document.getElementById("castVoteBtn").style.display = hasVote ? "none" : "inline-flex";
+        document.getElementById("updateVoteBtn").style.display = hasVote ? "inline-flex" : "none";
+        document.getElementById("updateVoteBtn").disabled = !open;
+        document.getElementById("deleteVoteBtn").style.display = hasVote ? "inline-flex" : "none";
+        document.getElementById("deleteVoteBtn").disabled = !open;
+
+        const receiptBox = document.getElementById("voteReceiptBox");
+        if (hasVote) {
+          receiptBox.style.display = "block";
+          document.getElementById("receiptVoteUuid").textContent = state.activeVoteUuid;
+        } else {
+          receiptBox.style.display = "none";
+        }
+
+        renderResults(
+          poll,
+          document.getElementById("resultsBody"),
+          document.getElementById("resultsSummary")
+        );
+      }
+
+      function getSelectedOptionIds() {
+        return Array.from(document.querySelectorAll('#voteOptionList input[name="voteOption"]:checked'))
+          .map((input) => Number(input.value));
+      }
+
+      document.getElementById("loadPollForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const key = document.getElementById("lookupPollKey").value.trim();
+        if (!key) return;
+        await loadPollForVoting(key);
+      });
+
+      document.getElementById("refreshPollBtn").addEventListener("click", async () => {
+        if (!state.activeLookupKey) return;
+        await loadPollForVoting(state.activeLookupKey, getSelectedOptionIds(), state.activeVoteUuid);
+        toast("Poll refreshed");
+      });
+
+      document.getElementById("castVoteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!state.activePoll) return;
+        const optionIds = getSelectedOptionIds();
+        if (optionIds.length === 0) {
+          showAlert("voteActionFeedback", "Please select at least one option.", "warning");
+          return;
+        }
+
+        showAlert("voteActionFeedback", "");
+        try {
+          const vote = await apiFetch(state.config.voteApiUrl, "/votes", {
+            method: "POST",
+            body: JSON.stringify({
+              vote_key: state.activePoll.vote_key,
+              option_ids: optionIds,
+            }),
+          });
+          state.activeVoteUuid = vote.vote_uuid;
+          saveReceipt(state.activePoll.vote_key, vote.vote_uuid);
+          toast("Vote cast successfully!", "success");
+          await loadPollForVoting(state.activeLookupKey, vote.option_ids, vote.vote_uuid);
+        } catch (err) {
+          showAlert("voteActionFeedback", err.message, "error");
+        }
+      });
+
+      document.getElementById("updateVoteBtn").addEventListener("click", async () => {
+        if (!state.activeVoteUuid) return;
+        const optionIds = getSelectedOptionIds();
+        if (optionIds.length === 0) {
+          showAlert("voteActionFeedback", "Please select at least one option.", "warning");
+          return;
+        }
+
+        showAlert("voteActionFeedback", "");
+        try {
+          const updated = await apiFetch(state.config.voteApiUrl, `/votes/${encodeURIComponent(state.activeVoteUuid)}`, {
+            method: "PUT",
+            body: JSON.stringify({ option_ids: optionIds }),
+          });
+          toast("Vote updated!", "success");
+          await loadPollForVoting(state.activeLookupKey, updated.option_ids, state.activeVoteUuid);
+        } catch (err) {
+          showAlert("voteActionFeedback", err.message, "error");
+        }
+      });
+
+      document.getElementById("deleteVoteBtn").addEventListener("click", async () => {
+        if (!state.activeVoteUuid) return;
+        if (!confirm("Delete your vote? You can cast a new vote afterwards while the poll is open.")) return;
+
+        showAlert("voteActionFeedback", "");
+        try {
+          await apiFetch(state.config.voteApiUrl, `/votes/${encodeURIComponent(state.activeVoteUuid)}`, {
+            method: "DELETE",
+          });
+          if (state.activePoll) {
+            saveReceipt(state.activePoll.vote_key, "");
+          }
+          state.activeVoteUuid = "";
+          toast("Vote deleted", "success");
+          await loadPollForVoting(state.activeLookupKey, [], "");
+        } catch (err) {
+          showAlert("voteActionFeedback", err.message, "error");
+        }
+      });
+
+      document.getElementById("copyVoteUuidBtn").addEventListener("click", () => {
+        copyText(state.activeVoteUuid, "vote_uuid copied");
+      });
+
+      document.getElementById("loadVoteForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const uuid = document.getElementById("lookupVoteUuid").value.trim();
+        if (!uuid) return;
+        showAlert("existingVoteFeedback", "");
+
+        try {
+          const vote = await apiFetch(state.config.voteApiUrl, `/votes/${encodeURIComponent(uuid)}`);
+          document.getElementById("lookupPollKey").value = vote.vote_key;
+          saveReceipt(vote.vote_key, vote.vote_uuid);
+          await loadPollForVoting(vote.vote_key, vote.option_ids, vote.vote_uuid);
+          showAlert("existingVoteFeedback", `Loaded vote for poll ${vote.vote_key}. You can update or delete it above.`, "success");
+        } catch (err) {
+          showAlert("existingVoteFeedback", err.message, "error");
+        }
+      });
+
+      // ---------- Tab 2: Create Poll ----------
+      const createOptionsList = document.getElementById("createOptionsList");
+      addOptionEditorRow(createOptionsList, "");
+      addOptionEditorRow(createOptionsList, "");
+
+      document.getElementById("addCreateOptionBtn").addEventListener("click", () => {
+        addOptionEditorRow(createOptionsList, "");
+      });
+
+      function saveRecentPoll(poll) {
+        const list = loadJSON(STORAGE_KEYS.recentPolls, []);
+        const filtered = list.filter((p) => p.poll_uuid !== poll.poll_uuid);
+        filtered.unshift({
+          title: poll.title,
+          vote_key: poll.vote_key,
+          poll_uuid: poll.poll_uuid,
+          created_at: new Date().toISOString(),
+        });
+        saveJSON(STORAGE_KEYS.recentPolls, filtered.slice(0, 10));
+        renderRecentPolls();
+      }
+
+      function renderRecentPolls() {
+        const list = loadJSON(STORAGE_KEYS.recentPolls, []);
+        const card = document.getElementById("recentPollsCard");
+        const container = document.getElementById("recentPollsList");
+        if (list.length === 0) {
+          card.style.display = "none";
+          return;
+        }
+        card.style.display = "block";
+        container.innerHTML = "";
+        list.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "history-item";
+          row.innerHTML = `
+            <div>
+              <strong>${escapeHtml(item.title)}</strong>
+              <div class="muted">vote_key: <code>${escapeHtml(item.vote_key)}</code></div>
+            </div>
+            <div class="row">
+              <button class="btn btn-secondary btn-sm vote-btn" type="button">Vote</button>
+              <button class="btn btn-secondary btn-sm manage-btn" type="button">Manage</button>
+            </div>
+          `;
+          row.querySelector(".vote-btn").addEventListener("click", () => {
+            document.getElementById("lookupPollKey").value = item.vote_key;
+            switchTab("vote");
+            loadPollForVoting(item.vote_key);
+          });
+          row.querySelector(".manage-btn").addEventListener("click", () => {
+            document.getElementById("adminPollUuidInput").value = item.poll_uuid;
+            switchTab("manage");
+            loadPollForAdmin(item.poll_uuid);
+          });
+          container.appendChild(row);
+        });
+      }
+
+      document.getElementById("createPollForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        showAlert("createPollFeedback", "");
+
+        const options = collectOptions(createOptionsList);
+        if (options.length < 2) {
+          showAlert("createPollFeedback", "Please provide at least 2 non-empty options.", "warning");
+          return;
+        }
+
+        const payload = {
+          title: document.getElementById("createTitle").value.trim(),
+          question: document.getElementById("createQuestion").value.trim(),
+          description: document.getElementById("createDescription").value.trim(),
+          options,
+          allow_multiple: document.getElementById("createAllowMultiple").checked,
+          show_results_before_closed: document.getElementById("createShowResults").checked,
+        };
+
+        const openUntil = fromDatetimeLocalValue(document.getElementById("createOpenUntil").value);
+        if (openUntil) {
+          payload.open_until = openUntil;
+        }
+
+        try {
+          const created = await apiFetch(state.config.pollApiUrl, "/polls", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          state.lastCreatedPoll = created;
+          saveRecentPoll(created);
+
+          document.getElementById("createdVoteKey").textContent = created.vote_key;
+          document.getElementById("createdPollUuid").textContent = created.poll_uuid;
+          document.getElementById("createdPollReceipt").style.display = "block";
+          toast("Poll created!", "success");
+        } catch (err) {
+          showAlert("createPollFeedback", err.message, "error");
+        }
+      });
+
+      document.getElementById("copyCreatedVoteKeyBtn").addEventListener("click", () => {
+        if (state.lastCreatedPoll) copyText(state.lastCreatedPoll.vote_key, "vote_key copied");
+      });
+
+      document.getElementById("copyCreatedPollUuidBtn").addEventListener("click", () => {
+        if (state.lastCreatedPoll) copyText(state.lastCreatedPoll.poll_uuid, "poll_uuid copied");
+      });
+
+      document.getElementById("copyShareLinkBtn").addEventListener("click", () => {
+        if (!state.lastCreatedPoll) return;
+        const url = new URL(window.location.href);
+        url.searchParams.delete("admin");
+        url.searchParams.set("key", state.lastCreatedPoll.vote_key);
+        copyText(url.toString(), "Share link copied");
+      });
+
+      document.getElementById("openCreatedInVoteBtn").addEventListener("click", () => {
+        if (!state.lastCreatedPoll) return;
+        document.getElementById("lookupPollKey").value = state.lastCreatedPoll.vote_key;
+        switchTab("vote");
+        loadPollForVoting(state.lastCreatedPoll.vote_key);
+      });
+
+      document.getElementById("openCreatedInManageBtn").addEventListener("click", () => {
+        if (!state.lastCreatedPoll) return;
+        document.getElementById("adminPollUuidInput").value = state.lastCreatedPoll.poll_uuid;
+        switchTab("manage");
+        loadPollForAdmin(state.lastCreatedPoll.poll_uuid);
+      });
+
+      // ---------- Tab 3: Manage Poll (Admin) ----------
+      const editOptionsList = document.getElementById("editOptionsList");
+      document.getElementById("addEditOptionBtn").addEventListener("click", () => {
+        addOptionEditorRow(editOptionsList, "");
+      });
+
+      async function loadPollForAdmin(pollUuid) {
+        showAlert("adminLookupError", "");
+        showAlert("adminActionFeedback", "");
+
+        try {
+          const poll = await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(pollUuid)}`);
+          state.activeAdminPoll = poll;
+          state.activeAdminUuid = pollUuid;
+          renderAdminPoll(poll);
+        } catch (err) {
+          document.getElementById("adminPollContainer").style.display = "none";
+          showAlert("adminLookupError", err.message, "error");
+        }
+      }
+
+      function renderAdminPoll(poll) {
+        document.getElementById("adminPollContainer").style.display = "block";
+        document.getElementById("adminVoteKeyDisplay").textContent = poll.vote_key || "";
+
+        const open = isPollOpen(poll);
+        document.getElementById("adminPollBadges").innerHTML = `
+          <span class="badge ${open ? "badge-open" : "badge-closed"}">${open ? "Open" : "Closed"}</span>
+        `;
+
+        document.getElementById("editTitle").value = poll.title || "";
+        document.getElementById("editQuestion").value = poll.question || "";
+        document.getElementById("editDescription").value = poll.description || "";
+        document.getElementById("editOpenUntil").value = toDatetimeLocalValue(poll.open_until);
+        document.getElementById("editAllowMultiple").checked = Boolean(poll.allow_multiple);
+        document.getElementById("editShowResults").checked = Boolean(poll.show_results_before_closed);
+
+        editOptionsList.innerHTML = "";
+        (poll.options || []).forEach((opt) => addOptionEditorRow(editOptionsList, opt.label, opt.id));
+        if (editOptionsList.children.length === 0) {
+          addOptionEditorRow(editOptionsList, "");
+          addOptionEditorRow(editOptionsList, "");
+        }
+
+        renderResults(
+          poll,
+          document.getElementById("adminResultsBody"),
+          document.getElementById("adminResultsSummary"),
+          true
+        );
+      }
+
+      document.getElementById("loadAdminPollForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const uuid = document.getElementById("adminPollUuidInput").value.trim();
+        if (!uuid) return;
+        await loadPollForAdmin(uuid);
+      });
+
+      document.getElementById("refreshAdminBtn").addEventListener("click", async () => {
+        if (!state.activeAdminUuid) return;
+        await loadPollForAdmin(state.activeAdminUuid);
+        toast("Results refreshed");
+      });
+
+      async function saveAdminPoll(overrideOpenUntil = undefined) {
+        if (!state.activeAdminUuid) return;
+        showAlert("adminActionFeedback", "");
+
+        const options = collectOptions(editOptionsList);
+        if (options.length < 2) {
+          showAlert("adminActionFeedback", "Please provide at least 2 non-empty options.", "warning");
+          return;
+        }
+
+        const payload = {
+          title: document.getElementById("editTitle").value.trim(),
+          question: document.getElementById("editQuestion").value.trim(),
+          description: document.getElementById("editDescription").value.trim(),
+          options,
+          allow_multiple: document.getElementById("editAllowMultiple").checked,
+          show_results_before_closed: document.getElementById("editShowResults").checked,
+          open_until: overrideOpenUntil !== undefined
+            ? overrideOpenUntil
+            : fromDatetimeLocalValue(document.getElementById("editOpenUntil").value),
+        };
+
+        try {
+          await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(state.activeAdminUuid)}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          toast("Poll updated!", "success");
+          await loadPollForAdmin(state.activeAdminUuid);
+        } catch (err) {
+          showAlert("adminActionFeedback", err.message, "error");
+        }
+      }
+
+      document.getElementById("editPollForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        await saveAdminPoll();
+      });
+
+      document.getElementById("closePollNowBtn").addEventListener("click", async () => {
+        if (!confirm("Close this poll immediately? Voters will no longer be able to cast or edit votes.")) return;
+        await saveAdminPoll(new Date().toISOString());
+      });
+
+      document.getElementById("deletePollBtn").addEventListener("click", async () => {
+        if (!state.activeAdminUuid) return;
+        if (!confirm("Permanently delete this poll?")) return;
+
+        showAlert("adminActionFeedback", "");
+        try {
+          await apiFetch(state.config.pollApiUrl, `/polls/${encodeURIComponent(state.activeAdminUuid)}`, {
+            method: "DELETE",
+          });
+          const list = loadJSON(STORAGE_KEYS.recentPolls, []).filter((p) => p.poll_uuid !== state.activeAdminUuid);
+          saveJSON(STORAGE_KEYS.recentPolls, list);
+          renderRecentPolls();
+
+          state.activeAdminPoll = null;
+          state.activeAdminUuid = "";
+          document.getElementById("adminPollContainer").style.display = "none";
+          toast("Poll deleted", "success");
+        } catch (err) {
+          showAlert("adminActionFeedback", err.message, "error");
+        }
+      });
+
+      // ---------- Init ----------
+      renderRecentPolls();
+
+      const params = new URLSearchParams(window.location.search);
+      const keyParam = params.get("key");
+      const adminParam = params.get("admin");
+      if (adminParam) {
+        document.getElementById("adminPollUuidInput").value = adminParam;
+        switchTab("manage");
+        loadPollForAdmin(adminParam);
+      } else if (keyParam) {
+        document.getElementById("lookupPollKey").value = keyParam;
+        switchTab("vote");
+        loadPollForVoting(keyParam);
+      }
+    })();
+  </script>
+</body>
+</html>

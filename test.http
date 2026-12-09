@@ -1,0 +1,30 @@
+@pollUrl = http://127.0.0.1:5081
+@voteUrl = http://localhost:5080
+
+### Create a poll
+POST {{pollUrl}}/polls
+Content-Type: application/json
+
+{
+  "title": "Teamevent 2027",
+  "question": "Wohin soll unser nächstes Teamevent gehen?",
+  "description": "Bitte bis Ende des Jahres abstimmen.",
+  "options": [
+    { "id": 1, "label": "Klettern" },
+    { "id": 2, "label": "Escape Room" },
+    { "id": 3, "label": "Bowling" }
+  ],
+  "show_results_before_closed": false,
+  "allow_multiple": false,
+  "open_until": "2026-12-31T23:59:59Z"
+}
+
+### Get the poll as voter
+
+GET {{pollUrl}}/polls/ab6440b6-9728-4bcd-ae45-d5c0c664afc5
+
+### Get the poll as admin
+GET  {{pollUrl}}/polls/10ceae35-1081-40f1-b753-3877dca59343
+
+### 
+GET {{pollUrl}}/polls/8abafea2-ca02-4279-beb0-dccb82745e05
