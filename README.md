@@ -1,202 +1,201 @@
 # Simple Poll Service
 
-A lightweight, anonymous-first polling system built with **Go**. This service provides a public RESTful API that allows users to create, manage, and analyze polls, as well as cast and modify votes without requiring user accounts or authentication.
+A lightweight, anonymous-first polling system built with **Go**, **MongoDB**, and a self-contained **HTML/JS frontend**. Users can create, manage, and analyze polls as well as cast, update, and withdraw votes without accounts or login credentials.
 
-Instead of traditional login credentials, ownership and modification rights are secured via cryptographically unique UUIDs and poll-specific vote keys.
+Ownership and modification rights are secured via cryptographically unique UUIDs (`poll_uuid`, `vote_uuid`) and poll-specific public keys (`vote_key`).
 
 ---
 
 ## Architecture Overview
 
-The system is decoupled into two independent microservices to separate poll lifecycle management from high-throughput vote ingestion:
+The system consists of a static HTML frontend and two independent Go microservices, each backed by its own isolated MongoDB instance:
 
 ```text
-+-------------------+       +-------------------+
-|   Poll Service    | <---> |   Vote Service    |
-+-------------------+       +-------------------+
-         |                           |
-         v                           v
-  [ Polls Storage ]           [ Votes Storage ]
+                +-------------------------+
+                |  HTML Frontend          |
+                |  (index.html)           |
+                +-----------+-------------+
+                            |
+            +---------------+---------------+
+            | HTTP/JSON + CORS              | HTTP/JSON + CORS
+            v                               v
++-----------------------+       +-----------------------+
+|   Poll Service (:5081)| <---> |   Vote Service (:5080)|
++-----------+-----------+       +-----------+-----------+
+            |  Internal HTTP (secret header)|
+            v                               v
+   [ mongo-poll / PollDB ]       [ mongo-vote / votes ]
 ```
 
-1. **Poll Microservice**: Handles the lifecycle of a poll (creation, updates, retrieval, and result aggregation/analysis).
-2. **Vote Microservice**: Handles casting and updating votes against active polls.
+1. **Poll Microservice (`poll/`)**: Manages poll lifecycles (creation, updates, deletion), enforces result visibility rules, and aggregates vote results. See [poll/README.md](poll/README.md) for the full breakdown.
+2. **Vote Microservice (`vote/`)**: Validates incoming ballots against active polls, maintains vote state, and serves anonymized option arrays to the Poll service. See [vote/README.md](vote/README.md) for the full breakdown.
+3. **Web Frontend (`index.html`)**: Single-file, dependency-free web UI for creating polls, voting, editing/deleting votes, viewing live results, and sharing direct links.
 
 ---
 
-## Core Features & Security Model
+## Implemented Features
 
-### Zero-Authentication Design
-* **Frictionless Participation**: Users do not need to register or log in to create a poll or cast a vote.
-* **True Anonymity**: No personal identifiable information (PII), IP tracking, or session cookies are required to participate.
+### Security & Access Control
+* **Zero-Authentication Participation**: No user accounts, PII, IP tracking, or session cookies.
+* **Capability-Based Access**:
+  * `poll_uuid` (private): Grants owner access to edit, close, delete, and always view results for a poll.
+  * `vote_key` (public): Grants participants access to view a poll and cast votes. Public `GET /polls/{vote_key}` responses strip internal identifiers (`id`, `poll_uuid`, `vote_key`).
+  * `vote_uuid` (private receipt): Application-generated UUID v4 returned when casting a vote; allows viewing, updating, or deleting that vote while the poll is open.
+* **Internal Service-to-Service Auth**: Internal endpoints (`/internal/polls/{vote_key}` and `/internal/votes/{vote_key}`) require a shared secret header verified with constant-time comparison (`crypto/subtle`).
+* **Configurable CORS**: Both services wrap their `http.ServeMux` with CORS middleware driven by the `ALLOWED_CORS_ORIGINS` environment variable (supports comma-separated origins or `*`, plus `OPTIONS` preflight handling).
 
-### Capability-Based Access Control (UUIDs & Keys)
-* **Poll Management (`poll_uuid` / `admin_token`)**: Creating a poll returns a unique UUID required to edit or close the poll later.
-* **Vote Casting (`vote_key`)**: Each poll generates a unique `vote_key` (or public poll ID) that participants use to submit their ballots.
-* **Vote Modification (`vote_uuid`)**: Upon casting a vote, the user receives a unique `vote_uuid`. Presenting this UUID allows the user to change their selected option at any time while the poll remains open.
-
----
-
-## Microservices Breakdown
-
-### 1. Poll Microservice
-Responsible for managing poll definitions and presenting aggregated analytics.
-
-* **Create Polls**: Define a question, a list of selectable options, and optional expiration settings. Returns a public `vote_key` for sharing and a private `poll_uuid` for administration.
-* **Edit Polls**: Update poll titles, descriptions, or options using the unique `poll_uuid`.
-* **Analyze Results**: Retrieve real-time vote counts, percentages, and participation metrics by aggregating data from the Vote Microservice.
-
-#### Endpoints
-| Method | Endpoint | Description | Access Requirement | Request Body | Response Body |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/polls` | Create a new poll | Public | Full DB-Object except ids and timestamps, open_until is optional | Full DB-Object including ids |
-| `GET` | `/polls/{vote_key/poll_uuid}` | View poll details & options, returns the results when criteria applies | Public (`vote_key`) or Private (`poll_uuid`) | - | Full DB object excluding ids (`id`, `poll_uuid`, `vote_key`) if not called with the `poll_uuid`. If criteria matches, the raw ballots are attached as `"votes": [[1, 2, 3], [1, 2], [2, 3]]` and the aggregated analysis as `"results"` (see below). The `vote_uuid` will never be shown. |
-| `PUT` | `/polls/{poll_uuid}` | Edit an existing poll | Private (`poll_uuid`) | Full DB-Object except ids and timestamps, open_until is optional | Full DB-Object including ids |
-| `DELETE` | `/polls/{poll_uuid}` | Delete a poll | Private (`poll_uuid`) | - | - (`204 No Content`) |
-| `GET` | `/internal/polls/{vote_key}` | Get the details for a poll with the provided vote key (the `poll_uuid` is not accepted here) | Internal (`internal_secret`) | - | Full DB-Object |
-
-Unknown keys return `404 Not Found`. Invalid poll definitions return `400 Bad Request`: `title` and `question` must not be empty, at least two options are required, option ids must be unique and labels must not be empty.
-
-##### Results object
-
-```json
-{
-    "total_votes": 4, // number of ballots (participants)
-    "options": [
-        { "id": 1, "label": "Go", "count": 3, "percentage": 75.0 },
-        { "id": 2, "label": "Rust", "count": 2, "percentage": 50.0 }
-    ]
-}
-```
-
-`percentage` is the share of ballots that selected the option, rounded to one decimal. With `allow_multiple=true` the percentages can add up to more than 100.
-
-##### Editing a poll that already has votes
-
-Options and `allow_multiple` can still be changed after votes were cast. Existing ballots are not modified: option ids that no longer exist are ignored in `results` (they remain in the raw `votes`).
-
-##### Result display criteria
-
-Results are returned from `GET /polls/{vote_key/poll_uuid}` if the listed criteria applies
-
-* **Owner**: Can always see the results. Therefore, the endpoint should be called with the `poll_uuid`.
-* **Voter**: Can see the results when the poll is closed.
-* **Result displaying enabled**: If the owner chose `show_results_before_closed=true`, results are always visible.
-
-#### Database Object
-
-```json
-{
-    "id": "string", // internal id from MongoDB (stored as _id)
-    "poll_uuid": "string", // unique id to edit the poll
-    "title": "string",
-    "question": "string",
-    "description": "string",
-    "vote_key": "string", // unique id which grants view and voting access
-    "options": [ // array with available options, each with an id and a label
-        {
-            "id": 1,
-            "label": "string"
-        }
-    ],
-    "show_results_before_closed": true, // if true, results are shown before the poll is closed
-    "allow_multiple": true, // if true, users can select multiple options
-    "open_until": "date", // date, when the poll closes. Can either be set on creation for a fixed date or updated to set closed immediately. If null, the poll never expires.
-    "updated_at": "date",
-    "created_at": "date"
-}
-```
+### Poll & Vote Capabilities
+* **Single & Multiple Choice**: Configurable per poll via `allow_multiple`.
+* **Optional Expiration**: Polls can specify an `open_until` timestamp (or `null` to stay open indefinitely) and can be closed immediately by updating `open_until`.
+* **Strict Validation**:
+  * Poll creation/updates require a title, question, and at least 2 options with unique IDs and non-empty labels.
+  * Vote creation/updates verify the poll exists, is currently open, respects `allow_multiple`, contains valid option IDs from the poll, and has no duplicate option IDs.
+* **Result Visibility & Aggregation**:
+  * Results are attached to `GET /polls/{key}` when requested by the **owner** (`poll_uuid`), when the poll is **closed**, or when `show_results_before_closed` is `true`.
+  * Returns both raw anonymized ballots (`votes`: `[[1, 2], [1]]`, never exposing `vote_uuid`) and pre-aggregated counts/percentages (`results`).
+* **Operational Hardening**: Startup MongoDB ping & index creation, request body size limits (1 MiB), HTTP server/client timeouts, context propagation, and graceful shutdown on `SIGINT`/`SIGTERM`.
 
 ---
 
-### 2. Vote Microservice
-Responsible for validating incoming ballots and maintaining vote state.
+## Microservices Summary
 
-* **Cast a Vote**: Submit a choice for a specific poll using its `vote_key`. Returns a unique `vote_uuid` receipt.
-* **Edit a Vote**: Change a previously cast vote to a different option using the issued `vote_uuid`.
-* **Vote Validation**: Ensures the target poll exists, is active, and that the selected option ID is valid.
+### Poll Service (`poll/`)
+Detailed documentation: **[poll/README.md](poll/README.md)**
 
-#### Endpoints
-| Method | Endpoint | Description | Access Requirement | Request Body | Response Body |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/votes` | Cast a new vote (`vote_key` + `option_id`) | Public (`vote_key`) | `vote_key` and `option_ids` | Full DB-Object |
-| `PUT` | `/votes/{vote_uuid}` | Update an existing vote | Private (`vote_uuid`) | `option_ids` | Full DB-Object |
-| `GET` | `/votes/{vote_uuid}` | Check the status of a specific vote | Private (`vote_uuid`) | - | Full DB-Object |
-|`DELETE` | `/votes/{vote_uuid}` | Delete a vote | Private (`vote_uuid`) | - | - |
-| `GET` | `/internal/votes/{vote_key}` | Get the votes for a poll with the provided `vote_key` | Internal (`internal_secret`) | - | Array of `option_ids` |
+| Method | Endpoint | Access | Request Body | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/polls` | Public | Poll fields (`title`, `question`, `description`, `options`, `allow_multiple`, `show_results_before_closed`, optional `open_until`) | `201 Created` — Full poll object including `id`, `poll_uuid`, `vote_key` |
+| `GET` | `/polls/{key}` | Public (`vote_key`) or Owner (`poll_uuid`) | — | `200 OK` — Poll object (IDs omitted for non-owners) plus `votes` & `results` when visibility criteria match |
+| `PUT` | `/polls/{poll_uuid}` | Owner (`poll_uuid`) | Editable poll fields | `200 OK` — Updated poll object |
+| `DELETE` | `/polls/{poll_uuid}` | Owner (`poll_uuid`) | — | `204 No Content` |
+| `GET` | `/internal/polls/{vote_key}` | Internal (`INTERNAL_SECRET_HEADER`) | — | `200 OK` — Full poll object |
 
-#### Database Object
+### Vote Service (`vote/`)
+Detailed documentation: **[vote/README.md](vote/README.md)**
 
-```json
-{
-    "_id": 1, // internal id from MongoDB
-    "vote_uuid": "string", // unique uuid to edit this vote
-    "vote_key": "string", // refers to the poll
-    "option_ids": [1, 2, 3] // the id(s) of the selected options
-}
-```
+| Method | Endpoint | Access | Request Body | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/votes` | Public (`vote_key`) | `{"vote_key": "...", "option_ids": [1, 2]}` | `201 Created` — Full vote object including `vote_uuid` |
+| `PUT` | `/votes/{vote_uuid}` | Private (`vote_uuid`) | `{"option_ids": [1, 4]}` | `200 OK` — Updated vote object |
+| `GET` | `/votes/{vote_uuid}` | Private (`vote_uuid`) | — | `200 OK` — Full vote object |
+| `DELETE` | `/votes/{vote_uuid}` | Private (`vote_uuid`) | — | `204 No Content` |
+| `GET` | `/internal/votes/{vote_key}` | Internal (`INTERNAL_SECRET_HEADER`) | — | `200 OK` — Array of `option_ids` (`[[1, 2], [2]]`), never exposing `vote_uuid` |
 
 ---
 
-## Tech Stack
+## HTML Frontend (`index.html`)
 
-* **Language**: Go (Golang) 1.27+
-* **Communication**: REST over HTTP/JSON
-* **Identifiers**: UUID v4 (`github.com/google/uuid`)
-* **Containerization**: Docker & Docker Compose *(Recommended for local orchestration)*
-* **Database**: MongoDB
-
----
-
-## Getting Started
-
-### Prerequisites
-* [Go 1.27+](https://go.dev/dl/) installed on your machine
-* Docker & Docker Compose (optional, for running both services together)
+[index.html](index.html) is a single, self-contained HTML/CSS/JavaScript web interface with no build step or external dependencies.
 
 ### Configuration
+Open `index.html` and adjust the three constants at the top of the `<script>` block to match your deployment:
 
-Both services are configured via environment variables. All variables are required.
+```js
+const POLL_API_URL = "http://localhost:5081";
+const VOTE_API_URL = "http://localhost:5080";
+const FRONTEND_URL = "http://localhost:3000/index.html";
+```
 
-| Variable | Poll Service | Vote Service |
-| :--- | :--- | :--- |
-| MongoDB connection | `MONGO_URI` | `MONGO_URL` |
-| `INTERNAL_SECRET` | Shared secret for the internal endpoints (same value in both services) | same |
-| `INTERNAL_SECRET_HEADER` | Name of the header carrying the secret, e.g. `X-Internal-Secret` (same value in both services) | same |
-| `INTERNAL_URL` | Base URL of the vote service, e.g. `http://localhost:5080` | Full URL of the poll service's internal endpoint, e.g. `http://localhost:5081/internal/polls` |
-| `PORT` | Listen port (Docker image default: `5081`) | Listen port (Docker image default: `5080`) |
+Make sure the origin where `index.html` is hosted (e.g. `http://localhost:3000`) is included in `ALLOWED_CORS_ORIGINS` for both backend services.
 
-### Running Locally
+### Frontend Features & Shareable URLs
+* **Vote & Results Tab**: Open a poll, cast single- or multi-choice ballots, view live bar-chart results, and look up/update/delete an existing vote.
+* **Create Poll Tab**: Build polls with dynamic options, toggle `allow_multiple` and `show_results_before_closed`, set an optional `open_until` deadline, and view recently created polls saved in `localStorage`.
+* **Manage Poll Tab**: Load a poll by `poll_uuid`, edit fields/options, close the poll immediately, delete it, and inspect owner-only results.
+* **Direct Shareable Links** (`createShareableUrl`):
+  * `?key=<vote_key>` — Opens the poll directly in the **Vote & Results** tab.
+  * `?admin=<poll_uuid>` — Opens the poll directly in the **Manage Poll** tab.
+  * `?vote=<vote_uuid>` — Loads the voter's saved ballot so they can review, update, or delete it.
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/mzaschel/go-micro.git
-   cd go-micro
-   ```
+---
 
-2. **Start the Poll Microservice**
-   ```bash
-   cd poll
-   go mod download
-   MONGO_URI=mongodb://localhost:27017 INTERNAL_SECRET=changeme INTERNAL_SECRET_HEADER=X-Internal-Secret \
-     INTERNAL_URL=http://localhost:5080 PORT=5081 go run .
-   ```
+## Running with Docker Compose
 
-3. **Start the Vote Microservice** *(in a new terminal)*
-   ```bash
-   cd vote
-   go mod download
-   MONGO_URL=mongodb://localhost:27017 INTERNAL_SECRET=changeme INTERNAL_SECRET_HEADER=X-Internal-Secret \
-     INTERNAL_URL=http://localhost:5081/internal/polls PORT=5080 go run .
-   ```
+[docker-compose.yml](docker-compose.yml) runs four containers on an isolated `backend-network` bridge:
+* `poll-service` (`mzaschel/poll:1.0.0`, exposed on host port `5081`)
+* `vote-service` (`mzaschel/vote:1.0.0`, exposed on host port `5080`)
+* `mongo-poll` (`mongo:latest`, internal only, volume `mongo-poll_data`)
+* `mongo-vote` (`mongo:latest`, internal only, volume `mongo-vote_data`)
 
-4. **Run the tests**
-   ```bash
-   cd poll
-   go test ./...
-   ```
+### 1. Create a `.env` file in the project root
 
-### Quick Usage Example
+```env
+# Shared internal authentication between poll-service and vote-service
+INTERNAL_SECRET=change-me-to-a-strong-secret
+INTERNAL_SECRET_HEADER=X-Internal-Secret
+
+# Comma-separated allowed frontend origins (or * for local testing)
+ALLOWED_CORS_ORIGINS=http://localhost:3000
+
+# Poll service configuration
+POLL_MONGO_URL=mongodb://mongo-poll:27017
+POLL_INTERNAL_URL=http://vote-service:5080
+
+# Vote service configuration
+VOTE_MONGO_URL=mongodb://mongo-vote:27017
+VOTE_INTERNAL_URL=http://poll-service:5081/internal/polls
+```
+
+> **Note on `INTERNAL_URL` format:** `poll-service` appends `/internal/votes/{vote_key}` to `POLL_INTERNAL_URL` (base URL only), whereas `vote-service` appends `/{vote_key}` directly to `VOTE_INTERNAL_URL` (must include `/internal/polls`).
+
+### 2. Start the stack
+
+```bash
+docker compose up -d
+```
+
+To build the Docker images locally instead of pulling prebuilt images:
+
+```bash
+docker build -t mzaschel/poll:1.0.0 ./poll
+docker build -t mzaschel/vote:1.0.0 ./vote
+docker compose up -d
+```
+
+### 3. Serve the frontend
+
+Serve `index.html` using any static file server on the origin configured in `ALLOWED_CORS_ORIGINS` (for example, port `3000`):
+
+```bash
+python3 -m http.server 3000
+# Open http://localhost:3000/index.html
+```
+
+---
+
+## Running Locally (Without Docker)
+
+### Prerequisites
+* Go 1.27+ (see `go.mod` in `poll/` and `vote/`)
+* Running MongoDB instance(s)
+
+### Start the Poll Service
+```bash
+cd poll
+export PORT=5081
+export MONGO_URI="mongodb://localhost:27017"
+export INTERNAL_SECRET="dev-secret"
+export INTERNAL_SECRET_HEADER="X-Internal-Secret"
+export INTERNAL_URL="http://localhost:5080"
+export ALLOWED_CORS_ORIGINS="http://localhost:3000"
+go run .
+```
+
+### Start the Vote Service
+```bash
+cd vote
+export PORT=5080
+export MONGO_URL="mongodb://localhost:27017"
+export INTERNAL_SECRET="dev-secret"
+export INTERNAL_SECRET_HEADER="X-Internal-Secret"
+export INTERNAL_URL="http://localhost:5081/internal/polls"
+export ALLOWED_CORS_ORIGINS="http://localhost:3000"
+go run .
+```
+
+---
+
+## Quick Usage Example
 
 **1. Create a Poll**
 ```bash
@@ -217,7 +216,6 @@ curl -X POST http://localhost:5081/polls \
     "open_until": "2026-12-31T23:59:59Z"
   }'
 ```
-*Response returns the full poll object including `poll_uuid` (keep secret to edit) and `vote_key` (share with voters).*
 
 **2. Cast a Vote**
 ```bash
@@ -228,7 +226,6 @@ curl -X POST http://localhost:5080/votes \
     "option_ids": [1, 2]
   }'
 ```
-*Response returns `vote_uuid` (keep secret to change your vote).*
 
 **3. Change Your Vote**
 ```bash
@@ -238,6 +235,16 @@ curl -X PUT http://localhost:5080/votes/<YOUR_VOTE_UUID> \
     "option_ids": [1, 4]
   }'
 ```
+
+---
+
+## Tech Stack
+
+* **Language**: Go (`go 1.27.4`)
+* **Database**: MongoDB (`go.mongodb.org/mongo-driver/v2 v2.10.1`)
+* **Identifiers**: UUID v4 (`github.com/google/uuid v1.6.0`)
+* **Frontend**: Vanilla HTML5, CSS3, ES6 JavaScript (`index.html`)
+* **Containerization**: Multi-stage Alpine Dockerfiles + Docker Compose
 
 ---
 
