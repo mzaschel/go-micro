@@ -8,6 +8,9 @@ services:
       - "5081:5081" # Von außen erreichbar unter Port 8081 (intern 8080)
     env_file:
       - ./poll/.env
+    environment:
+      - INTERNAL_SECRET=${INTERNAL_SECRET}
+      - INTERNAL_SECRET_HEADER=${INTERNAL_SECRET_HEADER}
     depends_on:
       - mongo-poll
     networks:
@@ -33,6 +36,9 @@ services:
       - "5080:5080" # Von außen erreichbar unter Port 8082 (intern 8080)
     env_file:
       - ./vote/.env
+    environment:
+      - INTERNAL_SECRET=${INTERNAL_SECRET}
+      - INTERNAL_SECRET_HEADER=${INTERNAL_SECRET_HEADER}
     depends_on:
       - mongo-vote
     networks:
