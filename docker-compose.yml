@@ -1,0 +1,58 @@
+services:
+  # --- Go Microservice 1 ---
+  poll-service:
+    image: mzaschel/poll:1.0.0
+    container_name: poll-service
+    restart: unless-stopped
+    ports:
+      - "5081:5081" # Von außen erreichbar unter Port 8081 (intern 8080)
+    env_file:
+      - ./poll/.env
+    depends_on:
+      - mongo-poll
+    networks:
+      - backend-network
+
+  # --- MongoDB für Service 1 ---
+  mongo-poll:
+    image: mongo:latest
+    container_name: mongo-poll
+    restart: unless-stopped
+    # Keine 'ports'-Angabe -> nur innerhalb von 'backend-network' erreichbar
+    volumes:
+      - mongo-poll_data:/data/db
+    networks:
+      - backend-network
+
+  # --- Go Microservice 2 ---
+  vote-service:
+    image: mzaschel/vote:1.0.0
+    container_name: vote-service
+    restart: unless-stopped
+    ports:
+      - "5080:5080" # Von außen erreichbar unter Port 8082 (intern 8080)
+    env_file:
+      - ./vote/.env
+    depends_on:
+      - mongo-vote
+    networks:
+      - backend-network
+
+  # --- MongoDB für Service 2 ---
+  mongo-vote:
+    image: mongo:latest
+    container_name: mongo-vote
+    restart: unless-stopped
+    # Keine 'ports'-Angabe -> nur innerhalb von 'backend-network' erreichbar
+    volumes:
+      - mongo-vote_data:/data/db
+    networks:
+      - backend-network
+
+networks:
+  backend-network:
+    driver: bridge
+
+volumes:
+  mongo-poll_data:
+  mongo-vote_data:
