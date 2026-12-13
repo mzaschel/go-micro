@@ -1,11 +1,11 @@
 services:
-  # --- Go Microservice 1 ---
+  # --- Poll-Service ---
   poll-service:
     image: mzaschel/poll:1.0.0
     container_name: poll-service
     restart: unless-stopped
     ports:
-      - "5081:5081" # Von außen erreichbar unter Port 8081 (intern 8080)
+      - "5081:5081"
     environment:
       - INTERNAL_SECRET=${INTERNAL_SECRET}
       - INTERNAL_SECRET_HEADER=${INTERNAL_SECRET_HEADER}
@@ -16,25 +16,25 @@ services:
       - mongo-poll
     networks:
       - backend-network
+      - poll-network
 
-  # --- MongoDB für Service 1 ---
+  # --- MongoDB für Poll-Service ---
   mongo-poll:
     image: mongo:latest
     container_name: mongo-poll
     restart: unless-stopped
-    # Keine 'ports'-Angabe -> nur innerhalb von 'backend-network' erreichbar
     volumes:
       - mongo-poll_data:/data/db
     networks:
-      - backend-network
+      - poll-network
 
-  # --- Go Microservice 2 ---
+  # --- Vote-Service ---
   vote-service:
     image: mzaschel/vote:1.0.0
     container_name: vote-service
     restart: unless-stopped
     ports:
-      - "5080:5080" # Von außen erreichbar unter Port 8082 (intern 8080)
+      - "5080:5080"
     environment:
       - INTERNAL_SECRET=${INTERNAL_SECRET}
       - INTERNAL_SECRET_HEADER=${INTERNAL_SECRET_HEADER}
@@ -45,21 +45,27 @@ services:
       - mongo-vote
     networks:
       - backend-network
+      - vote-network
 
-  # --- MongoDB für Service 2 ---
+  # --- MongoDB für Vote-Service ---
   mongo-vote:
     image: mongo:latest
     container_name: mongo-vote
     restart: unless-stopped
-    # Keine 'ports'-Angabe -> nur innerhalb von 'backend-network' erreichbar
     volumes:
       - mongo-vote_data:/data/db
     networks:
-      - backend-network
+      - vote-network
 
 networks:
   backend-network:
     driver: bridge
+  poll-network:
+    driver: bridge
+    internal: true
+  vote-network:
+    driver: bridge
+    internal: true
 
 volumes:
   mongo-poll_data:
